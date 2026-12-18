@@ -1,0 +1,151 @@
+// --- THE RIDING ---------------------------------------------------------------------
+// The track and the bikes, with no drawing in it, so it can also be tested without a picture (ride_test.mjs).
+// x runs along the track, y is up, in metres. A bike is one stiff body on two sprung wheels.
+let G_ = 15;                                                        // the Moon has less
+const WHEEL = 0.36, TOP = 31, BOOST_TOP = 39;
+const AXLE = [-0.7, 0.72], DROP = -0.5;                              // the wheels at full reach, from the middle of the bike
+const PI2 = Math.PI * 2;
+const lim = (x, a, b) => Math.min(b, Math.max(a, x));
+const wrap = a => a - PI2 * Math.round(a / PI2);
+
+// --- the tracks: each has its own land, its own shape and its own favourite pieces (more letters = more often) ------------
+// t table  d double  b big drop  c canyon  r rollers  w whoops  h hill  s steps  3 triple  o cliff drop  u step up  g growing waves
+const TRACKS = [
+  { name: 'DUST BOWL', land: 'mesa', seed: 11, gates: 4, mix: 'ttrrbhsg', hard: 0.05, when: 0, gold: 94, pace: 20.9 },
+  { name: 'SAWDUST', land: 'pines', seed: 22, gates: 4, mix: 'rrgghut3b', hard: 0.15, when: 0, gold: 112, pace: 17.4 },
+  { name: 'HIGH TIDE', land: 'coast', seed: 33, gates: 4, mix: 'wwddtr3o', hard: 0.2, when: 0, gold: 106, pace: 18.2 },
+  { name: 'FULL HOUSE', land: 'stadium', seed: 44, gates: 4, mix: '333ddwwsut', hard: 0.25, when: 0, gold: 110, pace: 17.6 },
+  { name: 'HOT LAP', land: 'volcano', seed: 55, gates: 4, mix: 'cccbdhor', hard: 0.3, when: 0, gold: 90, pace: 21.5 },
+  { name: 'ONE SMALL JUMP', land: 'moon', seed: 66, gates: 4, mix: 'ttbdcrg', hard: 0.2, when: 0, gold: 120, pace: 17.7 },
+  { name: 'RATTLESNAKE', land: 'mesa', seed: 77, gates: 5, mix: 'wwwccgdob', hard: 0.5, when: 1, gold: 129, pace: 19.8 },
+  { name: 'LOST AXE', land: 'pines', seed: 88, gates: 5, mix: 'ooubbch3d', hard: 0.5, when: 1, gold: 127, pace: 20.7 },
+  { name: 'SHIPWRECK', land: 'coast', seed: 99, gates: 5, mix: 'ccddbsug', hard: 0.6, when: 1, gold: 131, pace: 19.5 },
+  { name: 'LAST CALL', land: 'stadium', seed: 111, gates: 5, mix: '33wwddduss', hard: 0.7, when: 1, gold: 154, pace: 16.6 },
+  { name: 'EMBER ROAD', land: 'volcano', seed: 122, gates: 5, mix: 'ccccobbdw', hard: 0.8, when: 1, gold: 116, pace: 21.8 },
+  { name: 'DARK SIDE', land: 'moon', seed: 133, gates: 5, mix: 'cbbddoc3', hard: 0.7, when: 1, gold: 129, pace: 19.5 },
+];
+const PIECES = { t: 'table', d: 'double', b: 'big', c: 'canyon', r: 'rollers', w: 'whoops', h: 'climb', s: 'steps', 3: 'triple', o: 'drop', u: 'stepup', g: 'waves' };
+const gravityOf = land => land === 'moon' ? 6.5 : 15;
+
+// --- the track: curves between knots. A knot may leave in another direction than it arrives: that is the lip of a jump.
+class Track {
+  constructor(rnd, spec) { this.rnd = rnd; this.spec = spec; this.far = Math.min(1.75, (15 / G_) ** 0.75); this.deep = spec.land === 'stadium' ? 5 : 34; this.end = 1e9; this.k = [{ x: -60, y: 0, a: 0, b: 0 }]; this.base = [{ x: -60, y: 0 }]; this.gates = []; this.marks = []; this.gaps = []; this.stage = 1; this.x = -60; this.y = 0; this.last = ''; this.from = 0; this.run(95); }
+  to(dx, dy, inn, out = inn, base = true) { this.x += dx; this.y += dy; this.k.push({ x: this.x, y: this.y, a: inn, b: out }); if (base) this.level(); return this; }
+  level(dx = 0, y = this.y) { this.base.push({ x: this.x + dx, y }); }
+  mark(type, o = {}) { this.marks.push({ type, x: this.x, y: this.y, ...o }); }
+  run(len, dy = 0) { return this.to(len, dy, 0); }
+
+  find(list, x, hint) {
+    let i = lim(hint, 0, list.length - 2);
+    while (i > 0 && list[i].x > x) i--;
+    while (i < list.length - 2 && list[i + 1].x <= x) i++;
+    return i;
+  }
+  h(x) {
+    const i = this.ih = this.find(this.k, x, this.ih ?? 0), p = this.k[i], q = this.k[i + 1], w = q.x - p.x, t = lim((x - p.x) / w, 0, 1), u = 1 - t;
+    return p.y * u * u * (1 + 2 * t) + p.b * w * t * u * u + q.y * t * t * (3 - 2 * t) - q.a * w * t * t * u;
+  }
+  slope(x) { return (this.h(x + 0.15) - this.h(x - 0.15)) / 0.3; }
+  // The land beside the track, without the jumps.
+  land(x) { const i = this.ib = this.find(this.base, x, this.ib ?? 0), p = this.base[i], q = this.base[i + 1], t = lim((x - p.x) / (q.x - p.x), 0, 1); return p.y + (q.y - p.y) * t * t * (3 - 2 * t); }
+
+  // --- the pieces ---
+  lip(len, high, steep, base) { this.to(len * 0.45, high * 0.16, steep * 0.45, steep * 0.45, false); this.to(len * 0.55, high * 0.84, steep, 0, false); if (base !== undefined) this.level(0, base); }
+  down(len, high, base) { this.to(len, -high, -0.02, 0, false); this.level(0, base ?? this.y); }
+  table(size) { const y = this.y, high = 2 + size * 1.3; this.mark('table'); this.lip(8 + size * 2, high, 0.52 + size * 0.14, y); this.to((8 + size * 11) * this.far, 0, 0, -0.2, false); this.down(9 + size * 4, high, y); this.run(14); }
+  double(size) { const y = this.y, high = 2.2 + size * 1.5, gap = (11 + size * 13) * this.far; this.mark('double', { gap }); this.lip(8 + size * 2.5, high, 0.56 + size * 0.14, y); this.to(1.6, -high * 0.8, -0.5, -0.3, false); this.to(gap * 0.5, 0, 0.1, 0.1, false); this.to(gap * 0.5 - 1.6, high * 0.8, 0.5, -0.12, false); this.down(11 + size * 4, high, y); this.run(15); }
+  big(size) { const y = this.y, high = 3 + size * 1.5, fall = 7 + size * 6; this.mark('big'); this.lip(11 + size * 2, high, 0.6 + size * 0.14, y); this.to(1.6, -high, -0.6, -0.1, false); this.level(0, y); this.to(8, -0.6, -0.15); this.to((38 + size * 12) * this.far, -fall, -0.14, -0.14); this.to(16, -0.8, 0); this.run(10); }
+  canyon(size) { const y = this.y, high = 2.6 + size * 0.6, gap = (15 + size * 11) * this.far, deep = this.deep; this.run(26); this.mark('canyon', { gap }); this.lip(10, high, 0.6); this.level(-0.6, y); const a = this.x + 0.35;
+    this.to(0.7, -high - deep, -20, 0, false); this.level(1.4, y - deep); this.to(gap - 2.4, 0, 0, 0, false); this.level(-1.2, y - deep); this.to(1, deep + 0.4, 20, 0, false); this.gaps.push({ a, b: this.x - 0.2, y: y - 4, floor: y - deep }); this.level(0.8, y); this.to(7, -0.1, -0.06, -0.06, false); this.down(14, 0.3, y); this.run(16); }
+  rollers(n, size) { for (let i = 0; i < n; i++) { const w = 9 + this.rnd() * 3, h = 0.7 + size * 0.7; this.to(w / 2, h, 0, 0, false); this.to(w / 2, -h, 0); } this.run(8); }
+  whoops(n) { for (let i = 0; i < n; i++) { this.to(2.5, 0.42, 0, 0, false); this.to(2.5, -0.42, 0); } this.run(10); }
+  climb(size) { const h = 4 + size * 4; this.to(14, 1.2, 0.22); this.to(22, h, 0.22 + size * 0.06); this.to(12, 1.2, 0); this.run(5); }
+  triple(size) { const y = this.y, n = 3 + Math.floor(this.rnd() * 3); for (let i = 0; i < n; i++) { const h = 1.3 + size * 0.8 + (i % 2) * 0.5, w = (7.5 + size * 2.5) * Math.sqrt(this.far); this.mark('triple'); this.to(w * 0.5, h, 0.34, -0.05, false); this.to(w * 0.5, -h, 0, 0, false); this.level(0, y); } this.run(12); }
+  drop(size) { const y = this.y, fall = 5 + size * 4; this.mark('drop'); this.run(16); this.to(6, 0.5, 0.14, 0, false); this.to(1.5, -fall * 0.55, -2.2, -0.7, false); this.level(0, this.y); this.to(16 * this.far, -fall * 0.45 - 3, -0.2, -0.2); this.to(18, -1.2, 0); this.run(8); }
+  stepup(size) { const y = this.y, up = 2.5 + size * 2; this.mark('stepup'); this.lip(9, 2.4 + size, 0.6, y); this.to(1.4, -1.8 - size, -0.4, 0.1, false); this.to(7 * this.far, 1.2 + size * 0.5, 0.3, 0.3, false); this.to(6, up - 1.8 - size * 0.5 + 0.6 + size, 0, 0); this.run(16); }
+  waves(size) { for (let i = 0; i < 5; i++) { const w = 8 + i * 1.7, h = 0.6 + i * (0.35 + size * 0.2); this.to(w / 2, h, 0, 0, false); this.to(w / 2, -h, 0); } this.run(10); }
+  steps(size) { for (let i = 0; i < 3; i++) { const y = this.y; this.lip(8, 1.8 + size, 0.46, y); this.to(1, -0.3, -0.1, -0.1, false); this.to(13, 0.1, 0, 0); } this.to(34, -5 - size * 3, 0); this.run(8); }
+
+  grow(to) {
+    const { mix, hard, gates } = this.spec;
+    while (this.x < to && this.end > 1e8) {
+      const s = this.stage, rise = gates ? lim((s - 1) / gates, 0, 1) * 0.35 : lim((s - 1) / 7, 0, 0.9), size = lim(hard * 0.7 + rise + this.rnd() * 0.4, 0, 1);
+      if (this.x - this.from > 370 + Math.min(s, 5) * 25) {              // the fuel gate, on a quiet stretch
+        const last = s === gates; this.run(30); this.gates.push({ x: this.x, y: this.y, n: s, long: this.x - this.from, last }); this.from = this.x; this.stage++; this.run(last ? 260 : 45); if (last) this.end = this.x; continue;
+      }
+      let list = [...mix].filter(k => k !== this.last); if (this.y < -7) list = ['h', 'u', 'h']; if (this.y > 9) list = ['b', 'o'];
+      if (!this.warm) { this.warm = 1; list = ['r']; }
+      let k = list[Math.floor(this.rnd() * list.length)], n = this.rnd(); if ('bo'.includes(k) && this.y < 2 && this.last !== 'h') k = 'h'; this.last = k;
+      if (k === 'r') this.rollers(3 + Math.floor(n * 3), size); else if (k === 'w') this.whoops(5 + Math.floor(n * 5)); else this[PIECES[k]](size);
+    }
+  }
+  // Forget what lies far behind.
+  trim(x) { for (const [list, name] of [[this.k, 'ih'], [this.base, 'ib']]) { let n = 0; while (n < list.length - 3 && list[n + 2].x < x) n++; if (n > 40) { list.splice(0, n); this[name] = 0; } } this.marks = this.marks.filter(m => m.x > x); this.gaps = this.gaps.filter(g => g.b > x); this.gates = this.gates.filter(g => g.x > x); }
+}
+
+// --- the bike -----------------------------------------------------------------------
+const makeBike = (x, track) => ({ x, y: track.h(x) + WHEEL + 0.42, vx: 0, vy: 0, a: 0, w: 0, lean: 0, gas: 0, wheels: [0, 1].map(() => ({ c: 0, on: false, spin: 0, nx: 0, ny: 1, push: 0, x, y: 0 })), air: 0, turned: 0, ground: true, boost: 0, wheelie: 0, down: false, top: 1, speed: 0, safe: 0 });
+const TOUCH = [-0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3].map(d => [d, Math.sqrt(WHEEL * WHEEL - d * d)]);
+// One step. inn: gas 0..1, brake 0..1, lean -1 (back) .. 1 (forward). Returns what happened: landed, jumped, crashed, fell.
+function ride(b, track, inn, dt) {
+  const out = {}, c = Math.cos(b.a), s = Math.sin(b.a); let fx = 0, fy = -G_, spin = 0, touching = 0, steepest = 0;
+  b.gas += (inn.gas - b.gas) * Math.min(1, dt * 14); b.lean += (inn.lean - b.lean) * Math.min(1, dt * 11);
+  const fast = b.boost > 0, top = (fast ? BOOST_TOP : TOP) * b.top; if (fast) b.boost -= dt;
+  for (let i = 0; i < 2; i++) {
+    const w = b.wheels[i], rx = AXLE[i] * c - DROP * s, ry = AXLE[i] * s + DROP * c, wx = b.x + rx, wy = b.y + ry;
+    let lift = -9, nx = 0, ny = 1;
+    for (const [d, r] of TOUCH) { const l = track.h(wx + d) + r - wy; if (l > lift) { lift = l; nx = -d / WHEEL; ny = r / WHEEL; } }
+    // The tyre is round, but the ground is mostly smooth: take the slope there, unless it is a step or a lip.
+    const m = track.slope(wx), q = Math.hypot(1, m); if (Math.abs(-m / q - nx) < 0.35) { nx = -m / q; ny = 1 / q; }
+    const deep = lift * ny, on = deep > 0; w.on = on; w.nx = nx; w.ny = ny; w.push = 0;
+    if (on) {
+      touching++; steepest = Math.max(steepest, deep);
+      const px = rx - nx * (WHEEL - Math.min(deep, 0.3)), py = ry - ny * (WHEEL - Math.min(deep, 0.3)), vx = b.vx - b.w * py, vy = b.vy + b.w * px, vn = vx * nx + vy * ny;
+      const push = Math.max(0, 82 * deep + (deep > 0.26 ? 900 * (deep - 0.26) : 0) - vn * (vn < 0 ? 12.5 : 8.5)); w.push = push;
+      const tx = ny, ty = -nx, vt = vx * tx + vy * ty; let along = -vt * 0.035 - Math.sign(vt) * Math.min(0.25, Math.abs(vt));
+      if (i === 0 && b.gas > 0.02) along += b.gas * Math.min(push * 2 + 5, (fast ? 30 : 22) * lim(1.15 - vt / top * 1.15, 0, 1));
+      if (inn.brake > 0) along -= inn.brake * Math.sign(vt) * Math.min(push * 0.85, Math.abs(vt) * 8);
+      const gx = push * nx + along * tx, gy = push * ny + along * ty; fx += gx; fy += gy; spin += px * gy - py * gx; w.spin = vt / WHEEL;
+    } else if (i === 0) w.spin += (b.gas * 95 - w.spin) * dt * 2.5 * b.gas;
+    w.c += ((on ? lim(deep, 0, 0.34) : 0) - w.c) * Math.min(1, dt * (on ? 60 : 14)); w.x = wx; w.y = wy;
+  }
+  const speed = Math.hypot(b.vx, b.vy); b.speed = speed; fx -= b.vx * speed * 0.0016; fy -= b.vy * speed * 0.0016;
+  const I = 0.62, tilt = wrap(b.a - Math.atan(track.slope(b.x + b.vx * 0.05)));
+  if (touching === 0) {
+    // In the air: leaning turns the bike. Left alone it stops turning and lines up with the landing.
+    const want = -b.lean * 6.9;
+    if (Math.abs(b.lean) > 0.12) b.w += (want - b.w) * Math.min(1, dt * 5.5);
+    else { const t = lim((b.vy + Math.sqrt(Math.max(0, b.vy ** 2 + 2 * G_ * Math.max(0, b.y - track.h(b.x) - 0.8)))) / G_, 0, 1.2), off = wrap(b.a - Math.atan(lim(track.slope(b.x + b.vx * t), -0.7, 0.7))); b.w += (-b.w * 4.2 - (Math.abs(off) < 1.15 ? off * 9 : 0)) * dt; }
+    b.turned += b.w * dt;
+  } else {
+    spin += -b.lean * (touching === 2 ? 7.5 : 6.4); spin -= b.w * 1.5;
+    if (!b.wheels[1].on && tilt > 0.5) spin -= (tilt - 0.5) * 26;         // holds a wheelie before it goes over
+  }
+  b.vx += fx * dt; b.vy += fy * dt; b.w = lim(b.w + spin / I * dt * (touching ? 1 : 0), -11, 11); b.x += b.vx * dt; b.y += b.vy * dt; b.a += b.w * dt;
+
+  const was = b.ground; if (touching) { if (!was) { out.landed = { air: b.air, turned: b.turned, tilt: wrap(b.a - Math.atan(track.slope(b.x))), hard: Math.max(0, -(b.vx * b.wheels[0].nx + b.vy * b.wheels[0].ny)) }; b.ground = true; } b.air = 0; b.turned = 0; }
+  else { b.air += dt; if (was && b.air > 0.1) { b.ground = false; out.jumped = true; } }
+  b.wheelie = b.wheels[0].on && !b.wheels[1].on && tilt > 0.2 ? b.wheelie + dt : b.wheels[1].on ? 0 : b.wheelie;
+
+  // What must never touch the ground: the helmet and the rider's back.
+  const head = (hx, hy, r) => { const x = b.x + hx * c - hy * s, y = b.y + hx * s + hy * c; return y - r < track.h(x) && !track.gaps.some(g => x > g.a && x < g.b); };
+  const late = out.landed && out.landed.air > 0.3 && Math.abs(out.landed.tilt) > 1.0;
+  for (const g of track.gaps) if (b.x > g.a && b.x < g.b && b.y < g.y) out.fell = g;
+  if (late || head(0.2, 1.12, 0.2) || head(-0.4, 0.75, 0.15)) out.crashed = true;
+  if (b.x > 0 && steepest > 1.2) out.crashed = true;
+  return out;
+}
+
+// --- a rider who is not you. trick: how often a big jump becomes a flip.
+function think(b, track, mind, dt) {
+  const inn = mind.inn ??= { gas: 1, brake: 0, lean: 0 };
+  if ((mind.wait = (mind.wait ?? 0) - dt) > 0) return inn; mind.wait = mind.react ?? 0.05;
+  inn.gas = 1; inn.brake = 0; inn.lean = 0;
+  if (b.ground) { mind.flip = undefined; const tilt = wrap(b.a - Math.atan(track.slope(b.x))); if (tilt > 0.3) { inn.gas = 0.3; inn.lean = 0.6; } return inn; }
+  let t = 0; const top = () => b.y + b.vy * t - G_ / 2 * t * t; while (t < 4 && top() > track.h(b.x + b.vx * t) + 0.75) t += 0.05;
+  const off = wrap(b.a - Math.atan(lim(track.slope(b.x + b.vx * t), -0.8, 0.8)));
+  if (mind.flip === undefined && b.air > 0.1) mind.flip = t > 1.25 && mind.rnd() < mind.trick ? (mind.rnd() < 0.8 ? 1 : -1) * (t > 2.35 ? 2 : 1) : 0;
+  if (mind.flip) { const left = Math.abs(mind.flip) * PI2 - b.turned * Math.sign(mind.flip); if (left > 0.75) { inn.lean = -Math.sign(mind.flip); return inn; } mind.flip = 0; }
+  if (Math.abs(off) > 0.12) inn.lean = lim(off * 1.6 + b.w * 0.25, -1, 1);
+  return inn;
+}
