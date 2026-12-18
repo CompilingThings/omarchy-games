@@ -14,7 +14,8 @@ Then open **Game Vibes** from the app launcher. `omarchy-games/install avalanche
 
 Dirt bikes on twelve tracks in six places, from the desert to the moon, plus **Surprise me**: a brand-new track every ride.
 Every gate fills your tank. Tricks and flips give style points, fuel and a boost. Mix different ones in one jump for more.
-Hold a trick to stretch it out, and let go before you land. Beat the gold time on every track.
+Hold a trick to stretch it out, and let go before you land. Level the bike yourself: gas lifts the nose in the air, leaning
+forward drops it, and a crooked landing costs speed or a crash. Beat the gold time on every track.
 
 | | Keyboard | Controller |
 |---|---|---|

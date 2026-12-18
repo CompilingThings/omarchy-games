@@ -15,16 +15,23 @@ const TRACKS = [
   { name: 'SAWDUST', land: 'pines', seed: 22, gates: 4, mix: 'rrgghut3b', hard: 0.15, when: 0, gold: 112, pace: 17.4 },
   { name: 'HIGH TIDE', land: 'coast', seed: 33, gates: 4, mix: 'wwddtr3o', hard: 0.2, when: 0, gold: 106, pace: 18.2 },
   { name: 'FULL HOUSE', land: 'stadium', seed: 44, gates: 4, mix: '333ddwwsut', hard: 0.25, when: 0, gold: 110, pace: 17.6 },
-  { name: 'HOT LAP', land: 'volcano', seed: 55, gates: 4, mix: 'cccbdhor', hard: 0.3, when: 0, gold: 90, pace: 21.5 },
+  { name: 'HOT LAP', land: 'volcano', seed: 55, gates: 4, mix: 'cccbdhor', hard: 0.3, when: 0, gold: 87, pace: 21.5 },
   { name: 'ONE SMALL JUMP', land: 'moon', seed: 66, gates: 4, mix: 'ttbdcrg', hard: 0.2, when: 0, gold: 120, pace: 17.7 },
   { name: 'RATTLESNAKE', land: 'mesa', seed: 77, gates: 5, mix: 'wwwccgdob', hard: 0.5, when: 1, gold: 129, pace: 19.8 },
   { name: 'LOST AXE', land: 'pines', seed: 88, gates: 5, mix: 'ooubbch3d', hard: 0.5, when: 1, gold: 127, pace: 20.7 },
   { name: 'SHIPWRECK', land: 'coast', seed: 99, gates: 5, mix: 'ccddbsug', hard: 0.6, when: 1, gold: 131, pace: 19.5 },
-  { name: 'LAST CALL', land: 'stadium', seed: 111, gates: 5, mix: '33wwddduss', hard: 0.7, when: 1, gold: 154, pace: 16.6 },
+  { name: 'LAST CALL', land: 'stadium', seed: 111, gates: 5, mix: '33wwddduss', hard: 0.7, when: 1, gold: 148, pace: 16.6 },
   { name: 'EMBER ROAD', land: 'volcano', seed: 122, gates: 5, mix: 'ccccobbdw', hard: 0.8, when: 1, gold: 116, pace: 21.8 },
   { name: 'DARK SIDE', land: 'moon', seed: 133, gates: 5, mix: 'cbbddoc3', hard: 0.7, when: 1, gold: 129, pace: 19.5 },
 ];
 const PIECES = { t: 'table', d: 'double', b: 'big', c: 'canyon', r: 'rollers', w: 'whoops', h: 'climb', s: 'steps', 3: 'triple', o: 'drop', u: 'stepup', g: 'waves' };
+// How much the bike levels itself in the air: a third on the first track, nothing from the middle of the list on.
+const helpOf = spec => lim(0.34 - spec.hard * 0.9, 0, 0.5);
+// How crooked a landing may be (radians) before it is a crash.
+const limitOf = spec => lim(0.88 - spec.hard * 0.3, 0.64, 0.88);
+// Seconds of fuel for a stretch, and what each medal asks for.
+const fuelFor = (spec, long, n) => long / (spec.pace ?? 18.5) * (spec.gates ? 1.27 - 0.1 * (n - 1) / spec.gates - spec.hard * 0.08 : Math.max(0.98, 1.36 - n * 0.05));
+const MEDAL_AT = [0, 1.15, 1.06, 1];
 const gravityOf = land => land === 'moon' ? 6.5 : 15;
 
 // --- the track: curves between knots. A knot may leave in another direction than it arrives: that is the lip of a jump.
@@ -128,10 +135,12 @@ function ride(b, track, inn, dt) {
   const speed = Math.hypot(b.vx, b.vy); b.speed = speed; fx -= b.vx * speed * 0.0016; fy -= b.vy * speed * 0.0016;
   const I = 0.62, tilt = wrap(b.a - Math.atan(track.slope(b.x + b.vx * 0.05)));
   if (touching === 0) {
-    // In the air: leaning turns the bike. Left alone it stops turning and lines up with the landing.
+    // In the air: leaning turns the bike. Left alone it stops turning; on the easy tracks it also lines up with the landing a little.
     const want = -b.lean * 6.9;
+    const help = track.help ??= helpOf(track.spec);
     if (Math.abs(b.lean) > 0.12) b.w += (want - b.w) * Math.min(1, dt * 5.5);
-    else { const t = lim((b.vy + Math.sqrt(Math.max(0, b.vy ** 2 + 2 * G_ * Math.max(0, b.y - track.h(b.x) - 0.8)))) / G_, 0, 1.2), off = wrap(b.a - Math.atan(lim(track.slope(b.x + b.vx * t), -0.7, 0.7))); b.w += (-b.w * 4.2 - (Math.abs(off) < 1.15 ? off * 9 : 0)) * dt; }
+    else { const t = lim((b.vy + Math.sqrt(Math.max(0, b.vy ** 2 + 2 * G_ * Math.max(0, b.y - track.h(b.x) - 0.8)))) / G_, 0, 1.2), off = wrap(b.a - Math.atan(lim(track.slope(b.x + b.vx * t), -0.7, 0.7))); b.w += (-b.w * 3.4 - (Math.abs(off) < 1.15 ? off * 9 * help : 0)) * dt; }
+    b.w += b.gas * 2.9 * dt;                                              // a spinning back wheel lifts the nose
     b.turned += b.w * dt;
   } else {
     spin += -b.lean * (touching === 2 ? 7.5 : 6.4); spin -= b.w * 1.5;
@@ -145,7 +154,9 @@ function ride(b, track, inn, dt) {
 
   // What must never touch the ground: the helmet and the rider's back.
   const head = (hx, hy, r) => { const x = b.x + hx * c - hy * s, y = b.y + hx * s + hy * c; return y - r < track.h(x) && !track.gaps.some(g => x > g.a && x < g.b); };
-  const late = out.landed && out.landed.air > 0.3 && Math.abs(out.landed.tilt) > 1.0;
+  const late = out.landed && out.landed.air > 0.3 && Math.abs(out.landed.tilt) > (out.landed.air > 0.6 ? track.limit ??= limitOf(track.spec) : 1);   // short hops are forgiven more
+  // A crooked landing costs speed.
+  if (out.landed && out.landed.air > 0.3) { const k = 1 - Math.min(0.3, Math.max(0, Math.abs(out.landed.tilt) - 0.22) * 0.7); b.vx *= k; out.landed.lost = 1 - k; }
   for (const g of track.gaps) if (b.x > g.a && b.x < g.b && b.y < g.y) out.fell = g;
   if (late || head(0.2, 1.12, 0.2) || head(-0.4, 0.75, 0.15)) out.crashed = true;
   if (b.x > 0 && steepest > 1.2) out.crashed = true;
@@ -159,7 +170,7 @@ function think(b, track, mind, dt) {
   inn.gas = 1; inn.brake = 0; inn.lean = 0; inn.trick = -1;
   if (b.ground) { mind.flip = mind.show = undefined; const tilt = wrap(b.a - Math.atan(track.slope(b.x))); if (tilt > 0.3) { inn.gas = 0.3; inn.lean = 0.6; } return inn; }
   let t = 0; const top = () => b.y + b.vy * t - G_ / 2 * t * t; while (t < 4 && top() > track.h(b.x + b.vx * t) + 0.75) t += 0.05;
-  const off = wrap(b.a - Math.atan(lim(track.slope(b.x + b.vx * t), -0.8, 0.8)));
+  const off = wrap(b.a - Math.atan(lim(track.slope(b.x + b.vx * t), -0.8, 0.8))); inn.gas = t < 0.12 ? 1 : 0;
   // A show-off picks a trick on most big jumps, and is back on the bike in time.
   if (mind.flair && mind.show === undefined && b.air > 0.1) { const k = Math.floor(mind.rnd() * 6); mind.show = mind.rnd() < mind.flair && t > (TRICKS[k].spin ? 1.35 : 1) ? k : -1; }
   if (mind.show >= 0) { if (TRICKS[mind.show].spin ? b.trick !== mind.show && !b.done.length && t > 1.25 : t > 0.5) inn.trick = mind.show; else if (TRICKS[mind.show].spin && b.done.length) mind.show = -1; }

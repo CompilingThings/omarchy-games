@@ -410,11 +410,11 @@ function drawSound(dt) {
 }
 
 // --- a race -------------------------------------------------------------------------------------
-const NAMES = ['RED', 'CYAN', 'PINK'], GRID = [[5, -2.1, 0.8], [2.6, -3.9, 0.87], [8, -3.9, 0.94]];
+const NAMES = ['RED', 'CYAN', 'PINK'], GRID = [[5, -2.1, 0.84], [2.6, -3.9, 0.91], [8, -3.9, 0.98]];
 let S = null, me = null, rider = null, rivals = [], banner = 0, told = {}, overAt = 0, slow = 1, slowTo = 1, pick_ = clamp(saved.get('track', 0), 0, TRACKS.length), fxWait = 0, fade = 0;
 let bests = saved.get('bests', {}), styles = saved.get('styles', {});   // per track: best time (or distance), and most style
 const SURPRISE = () => ({ name: 'SURPRISE ME', land: Object.keys(LANDS)[Math.floor(random() * 6)], seed: Math.floor(random() * 1e6), gates: 0, mix: 'ttddbbccrwhs33oug', hard: 0.15, when: random() < 0.5 ? 0 : 1 });
-const medal = (s, t) => (!s.gates || !t ? 0 : t <= s.gold ? 3 : t <= s.gold * 1.08 ? 2 : 1);
+const medal = (s, t) => (!s.gates || !t ? 0 : [3, 2, 1].find(m => t <= s.gold * MEDAL_AT[m]) ?? 0);
 const MEDALS = ['', 'BRONZE', 'SILVER', 'GOLD'], clock = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 formatScore = v => (spec.gates ? clock(v) : `${Math.floor(v).toLocaleString()} m`);
 
@@ -461,12 +461,11 @@ function begin() {
   building = null;
   for (const n of [...chunks.keys()]) dropChunk(n);
   track = new Track(seeded(spec.seed), spec); track.grow(330); me = makeBike(0, track); rider = new Rider(hex(P.accent), 0); rider.sit(me, 1); slow = slowTo = 1;
-  rivals = GRID.map(([x, z, top], i) => ({ b: makeBike(x, track), rider: new Rider(TEAM[i], z), mind: { react: 0.08 + 0.04 * i, trick: 0.3, flair: 0.4, rnd: seeded(spec.seed + i) }, top, name: NAMES[i], ahead: true, down: 0 }));
-  S = { time: 0, fuel: 0, tank: 1, gate: 0, last: 0, down: 0, dry: 0, flips: 0, big: 0, tricks: 0, style: 0, best: 0, before: new Set(), jumps: 0, passed: 0, crashes: 0, put: 0, wheelie: 0, place: 4, mind: { react: 0.06, trick: 0.45, flair: 0.85, rnd: seeded(5) }, quiet: 0 }; S.fuel = S.tank = allowance(track.gates[0] ?? { long: 470 }, 1) + 5;
+  rivals = GRID.map(([x, z, top], i) => ({ b: makeBike(x, track), rider: new Rider(TEAM[i], z), mind: { react: 0.08 + 0.04 * i, trick: 0.3, flair: 0.4, rnd: seeded(spec.seed + i) }, top: top + (spec.gates ? spec.hard * 0.07 - 0.01 : 0), name: NAMES[i], ahead: true, down: 0 }));
+  S = { time: 0, fuel: 0, tank: 1, gate: 0, last: 0, down: 0, dry: 0, flips: 0, big: 0, tricks: 0, style: 0, best: 0, before: new Set(), jumps: 0, passed: 0, crashes: 0, put: 0, wheelie: 0, place: 4, mind: { react: 0.06, trick: 0.45, flair: 0.85, rnd: seeded(5) }, quiet: 0 }; S.fuel = S.tank = allowance(track.gates[0] ?? { long: 470 }, 1) + 7;
   banner = overAt = 0; told = {}; score = 0; eye.fresh = true; growWorld(0, true); $('banner')?.classList.remove('show');
 }
-// Seconds of fuel for a stretch: generous at first, tighter later.
-const allowance = (g, n) => g.long / (spec.pace ?? 18.5) * (spec.gates ? lerp(1.5, 1.28, (n - 1) / spec.gates) - spec.hard * 0.1 : Math.max(0.98, 1.5 - n * 0.055));
+const allowance = (g, n) => fuelFor(spec, g.long, n);
 
 function say(text, small = '', seconds = 1.5, minor = false) { if (minor && banner > 0 && !$('banner').classList.contains('minor') && $('banner').firstChild?.textContent) return; $('banner').classList.toggle('minor', minor); $('banner').innerHTML = ''; const a = document.createElement('b'), b = document.createElement('span'); a.textContent = text; b.textContent = small; $('banner').append(a, b); $('banner').classList.add('show'); banner = seconds; }
 function hint(key, text, seconds = 3.2) { if (told[key]) return; told[key] = true; say('', buttonWords(text), seconds); }
@@ -476,7 +475,7 @@ const TRICK_KEYS = ['trick0', 'trick1', 'trick2', 'trick3', 'trick4', 'trick5'],
 const on = (key, button) => (pad.names ? pad.names[button] : key);       // the key or the button, whichever is being used
 // One step of everything that moves. auto: the robot rides (behind the title, and after the finish).
 function tick(dt, auto) {
-  const b = me; growNeed(b.x);
+  const b = me; growNeed(spec.gates ? Math.max(b.x, ...rivals.map(r => r.b.x)) : b.x);
   if (S.down > 0) { if ((S.down -= dt) <= 0) comeBack(); }
   else {
     const dry = S.fuel <= 0 && !auto, inn = auto ? think(b, track, S.mind, dt) : { gas: dry ? 0 : Math.max(trigger(7), isHeld('action') || isHeld('up') ? 1 : 0), brake: Math.max(trigger(6), isHeld('brake') ? 1 : 0), lean: steering(), trick: TRICK_KEYS.findIndex(k => isHeld(k)) };
@@ -485,12 +484,12 @@ function tick(dt, auto) {
     if (o.jumped) { S.jumps++; S.put = b.x; play('jump', b.speed); }
     if (o.landed && o.landed.air > 0.25 && !o.crashed) touchdown(o.landed, auto);
     if (b.wheelie > 0.9) S.wheelie = b.wheelie; else if (S.wheelie > 0.9 && b.ground) { if (!auto) { S.fuel += S.wheelie * 0.5; say('WHEELIE', `${S.wheelie.toFixed(1)} s · fuel +${(S.wheelie * 0.5).toFixed(1)}`, 1.2, true); } S.wheelie = 0; }
-    if (o.crashed || o.fell) { S.crashes++; S.down = auto ? 1.6 : 1.5; S.back = o.fell ? o.fell.b + 3 : 0; rider.sit(b, 0.001); rider.fall(b, o.fell ? 0.2 : 1); b.boost = 0; S.wheelie = 0; shake = auto ? 0 : 0.7; thrown(b.x, b.y - 0.6, 0, 26, 8, b.vx * 0.4); if (o.fell && L.lava) for (let i = 0; i < 40; i++) spark(2, b.x + fxr(-1, 1), LIQUID + 1, fxr(-1, 1), fxr(-5, 5), fxr(4, 15), fxr(-5, 5), of(L.liquid), fxr(0.7, 1.6), fxr(0.1, 0.4)); play('crash', !!o.fell); if (!auto) { slow = 0.28; say(o.fell ? (L.lava ? 'HOT!' : L.sea ? 'SPLASH!' : 'TOO SHORT') : pickWord(), o.landed?.late ? 'Let go of the trick a little sooner' : '', o.landed?.late ? 1.5 : 1.1); } }
+    if (o.crashed || o.fell) { S.crashes++; S.down = auto ? 1.6 : 1.5; S.back = o.fell ? o.fell.b + 3 : 0; rider.sit(b, 0.001); rider.fall(b, o.fell ? 0.2 : 1); b.boost = 0; S.wheelie = 0; shake = auto ? 0 : 0.7; thrown(b.x, b.y - 0.6, 0, 26, 8, b.vx * 0.4); if (o.fell && L.lava) for (let i = 0; i < 40; i++) spark(2, b.x + fxr(-1, 1), LIQUID + 1, fxr(-1, 1), fxr(-5, 5), fxr(4, 15), fxr(-5, 5), of(L.liquid), fxr(0.7, 1.6), fxr(0.1, 0.4)); play('crash', !!o.fell); if (!auto) { slow = 0.28; say(o.fell ? (L.lava ? 'HOT!' : L.sea ? 'SPLASH!' : 'TOO SHORT') : pickWord(), o.landed?.late ? 'Let go of the trick a little sooner' : o.landed && Math.abs(o.landed.tilt) > 0.6 ? (o.landed.tilt > 0 ? `Nose too high: ${on('→', 'stick right')} before you land, off the gas` : `Nose too low: ${on('←', 'stick left')} before you land`) : '', o.landed ? 1.6 : 1.1); } }
   }
   for (const r of rivals) {
-    const q = r.b; if (q.x > b.x + 190) { q.vx *= 1 - dt; } if (q.x > track.x - 40) continue;
+    const q = r.b; if (!spec.gates && q.x > b.x + 190) { q.vx *= 1 - dt; } if (q.x > track.x - 40) continue;
     if (r.down > 0) { if ((r.down -= dt) <= 0) { const nb = makeBike(safeSpot(r.back), track); nb.vx = 13; Object.assign(q, nb); } continue; }
-    q.top = r.top + clamp((b.x - q.x) * 0.002, -0.16, 0.14); const o = ride(q, track, think(q, track, r.mind, dt), dt);
+    q.top = r.top + clamp((b.x - q.x) * 0.0008, spec.gates ? -0.02 : -0.1, 0.06); const o = ride(q, track, think(q, track, r.mind, dt), dt);
     if (o.crashed || o.fell) { r.down = 1.7; r.back = o.fell ? o.fell.b + 3 : q.x + 2; r.rider.sit(q, 0.001); r.rider.fall(q); if (Math.abs(q.x - b.x) < 26) play('thud', side(q.x)); }
     if (o.landed && o.landed.air > 0.5 && Math.abs(q.x - b.x) < 40) thrown(q.x, q.y - 0.7, r.rider.z, 5, 4, q.vx * 0.4);
     if (!auto) { const now = q.x > b.x; if (r.ahead && !now && S.down <= 0) { S.passed++; S.fuel += 1.5; say('PASSED ' + r.name, 'fuel +1.5', 1.1, true); play('pass', 0); } r.ahead = now; if (!spec.gates && q.x < b.x - 130) { const nb = makeBike(safeSpot(b.x + 140), track); nb.vx = 20; Object.assign(q, nb); r.ahead = true; r.top = Math.min(1.02, r.top + 0.03); } }
@@ -510,12 +509,13 @@ function touchdown(l, auto) {
     const names = [...kinds].map(i => TRICKS[i].name); if (n) names.push(['', '', 'DOUBLE ', 'TRIPLE ', 'QUADRUPLE '][Math.min(4, n)] + (l.turned > 0 ? 'BACKFLIP' : 'FRONTFLIP'));
     say(names.join(' + '), `${points.toLocaleString()} style${many > 1 ? ` (${many} in one jump)` : ''} · fuel +${extra.toFixed(1)} · boost`, 1.8); play('trick', many); shared.uCheer.value = 1.6;
   }
+  else if (!auto && l.lost > 0.08) { say('ROUGH', l.tilt > 0 ? 'nose too high' : 'nose too low', 0.9, true); }
   else if (!auto && l.air > 0.8 && Math.abs(l.tilt) < 0.1) { me.boost = Math.min(3, me.boost + 0.5); say('SMOOTH', 'boost', 0.8, true); play('smooth'); }
 }
 function update(step) {
   slow = damp(slow, slowTo, 1.6, step); const dt = step * slow; S.time += dt; score = spec.gates ? S.time : Math.max(0, Math.floor(me.x)); S.safe = Math.max(0, (S.safe ?? 0) - dt);
   tick(dt, false); const was = S.fuel; S.fuel = Math.max(0, Math.min(S.fuel, 60) - dt);
-  if (S.time > 0.6) hint('go', `${spec.land === 'moon' ? 'Low gravity! ' : ''}Hold ${on('SPACE', 'R2')} for gas · ${on('← →', 'L2')} ${pad.names ? 'brakes · stick leans' : 'lean the bike'}`); if (track.marks.some(m => m.type === 'table' && m.x > me.x && m.x < me.x + 50)) hint('flip', 'In the air: hold ← for a backflip', 3); else if (told.flip && S.jumps > 2 && banner <= 0 && me.ground) { hint('trick', `In the air: hold ${on('X', 'B')} for a SUPERMAN, let go before you land`, 4); } else if (told.trick && S.jumps > 5 && banner <= 0 && me.ground) hint('more', `Six tricks: ${TRICK_PADS.map((k, i) => on(LETTERS[i], k)).join('  ')}`, 4); if (track.gaps.some(g => g.a > me.x && g.a < me.x + 90)) hint('gap', 'Canyon ahead! Full gas!', 2.4);
+  if (S.time > 0.6) hint('go', `${spec.land === 'moon' ? 'Low gravity! ' : ''}Hold ${on('SPACE', 'R2')} for gas · ${on('← →', 'L2')} ${pad.names ? 'brakes · stick leans' : 'lean the bike'}`); if (track.marks.some(m => m.type === 'table' && m.x > me.x && m.x < me.x + 50)) hint('level', `In the air: ${on('→', 'stick right')} drops the nose, gas lifts it. Land level with the ground!`, 4); else if (told.level && !told.flip && S.jumps > 1 && banner <= 0 && me.ground) hint('flip', `Hold ${on('←', 'stick left')} in a big jump for a backflip`, 3); else if (told.flip && !told.trick && S.jumps > 2 && banner <= 0 && me.ground) { hint('trick', `In the air: hold ${on('X', 'B')} for a SUPERMAN, let go before you land`, 4); } else if (told.trick && S.jumps > 5 && banner <= 0 && me.ground) hint('more', `Six tricks: ${TRICK_PADS.map((k, i) => on(LETTERS[i], k)).join('  ')}`, 4); if (track.gaps.some(g => g.a > me.x && g.a < me.x + 90)) hint('gap', 'Canyon ahead! Full gas!', 2.4);
   if (was > 6 && S.fuel <= 6) play('low'); if (was > 0 && S.fuel <= 0) { say('OUT OF FUEL', 'Keep rolling! The gate still saves you', 3); play('dry'); }
   if (S.fuel <= 0) { S.dry = me.vx < 2.2 && S.down <= 0 ? S.dry + dt : 0; if (S.dry > 0.7) { stop(false); return; } }
   const g = track.gates.find(g => g.n === S.gate + 1);
@@ -528,7 +528,7 @@ function update(step) {
 function stop(won) {
   const id = TRACKS[pick_] ? spec.name : 'SURPRISE', before = bests[id] ?? null, nth = ['', '1ST', '2ND', '3RD', '4TH'][S.place]; overAt = 0; slowTo = slow = 1;
   const tricks = S.style ? ` · ${S.style.toLocaleString()} style${S.style > (styles[id] ?? 0) ? ' (new best)' : ''}` : '', m = medal(spec, score);
-  if (won) { shared.uCheer.value = 2.4; endRound(true, { title: `${nth} PLACE`, detail: `${clock(S.time)} · ${MEDALS[m]}${m < 3 ? ` (${MEDALS[m + 1]} is ${clock(spec.gold * (m === 2 ? 1 : 1.08))})` : ''}${tricks}` }); for (let i = 0; i < 200; i++) spark(2, me.x + fxr(-2, 22), me.y + fxr(3, 9), fxr(-8, 4), fxr(-3, 12), fxr(-1, 8), fxr(-3, 3), SHIRTS[i % 8], fxr(1.2, 3), fxr(0.1, 0.24)); }
+  if (won) { shared.uCheer.value = 2.4; endRound(true, { title: `${nth} PLACE`, detail: `${clock(S.time)} · ${MEDALS[m] || 'no medal'}${m < 3 ? ` (${MEDALS[m + 1]} is ${clock(spec.gold * MEDAL_AT[m + 1])})` : ''}${tricks}` }); for (let i = 0; i < 200; i++) spark(2, me.x + fxr(-2, 22), me.y + fxr(3, 9), fxr(-8, 4), fxr(-3, 12), fxr(-1, 8), fxr(-3, 3), SHIRTS[i % 8], fxr(1.2, 3), fxr(0.1, 0.24)); }
   else { endRound(false, { title: 'OUT OF FUEL', detail: `${(me.x / 1000).toFixed(2)} km · ${S.gate} gate${S.gate === 1 ? '' : 's'}${tricks}` }); }
   if (won || !spec.gates) if (before === null || (spec.gates ? score < before : score > before)) { bests[id] = score; saved.set('bests', bests); }
   if (S.style > (styles[id] ?? 0)) { styles[id] = S.style; saved.set('styles', styles); }
@@ -569,7 +569,8 @@ function draw(real) {
   const d = skyU.uSunDir.value, sx = Math.round(me.x * 2) / 2 + 8, sy = Math.round(track.land(me.x)); sun.target.position.set(sx, sy, -3); if (LK === 'stadium') sun.position.set(sx + 12, sy + 48, 12); else sun.position.set(sx + (d.x - 0.05) * 46, sy + 33, (d.z * 0.45 + 0.02) * 46);
 
   if (!(S.safe > 0 && state === 'playing' && Math.sin(S.safe * 36) > 0.35)) rider.draw(); for (const r of rivals) if (Math.abs(r.b.x - me.x) < 170) r.rider.draw();
-  if (LK === 'mesa' || LK === 'pines' && WHEN === 0) for (let i = 0; i < 3; i++) { const x = camera.position.x * 0.86 + 150 + i * 58 - ((camera.position.x * 0.14 + i * 90) % 1) * 3 - ((camera.position.x * 0.14) % 174); live['balloon' + i].put(place(x + (x < camera.position.x - 30 ? 174 : 0), 24 + i * 9 + Math.sin(fxTime * 0.3 + i * 2) * 1.6 - i * 2, -105 - i * 22, 0, fxTime * 0.05 + i, 0, 1.5)); }
+  // The balloons hang over the land and drift with the wind. Each comes round again far outside the picture, so nothing jumps.
+  if (LK === 'mesa' || LK === 'pines' && WHEN === 0) for (let i = 0; i < 6; i++) { const far = 105 + (i * 22) % 66, round = 720, ahead = i * 120 + 60 + fxTime * 1.4 - camera.position.x; live['balloon' + i % 3].put(place(camera.position.x + ahead - round * Math.floor((ahead + 200) / round), 24 + (i % 3) * 7 + (i > 2 ? 5 : 0) + Math.sin(fxTime * 0.3 + i * 2) * 1.6, -far, 0, fxTime * 0.05 + i, 0, 1.5)); }
   if (LK === 'stadium') live.blimp.put(place(camera.position.x + 34 + Math.sin(fxTime * 0.05) * 16, camera.position.y + 14 + Math.sin(fxTime * 0.4) * 0.5, -62, 0, 0.12, Math.sin(fxTime * 0.3) * 0.03));
   for (const k in live) live[k].end();
   if (sparkDirty) { for (const a of Object.values(sparks.geometry.attributes)) a.needsUpdate = true; sparkDirty = false; }
