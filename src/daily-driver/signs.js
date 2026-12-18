@@ -28,7 +28,7 @@ function sheet(rect, back, list, wide = 1024) {
 }
 
 // Boards on the walls (8 : 1) and big boards beside the track (3 : 1). [words, back, front, small words]
-const NAVY = () => mix(P.background, BLACK, 0.45), WALLS = () => [
+const NAVY = () => DARK ? mix(P.background, BLACK, 0.45) : mix(P.foreground, INK, 0.6), WALLS = () => [
   ['OMARCHY', P.accent, INK], ['LABZERO', NAVY(), 'brand'], ['btw I use Arch', PALE, INK], ['sudo !!', INK, P.green], ['OMARCHY', INK, P.accent], ['chmod +x corner', P.yellow, INK], ['LABZERO', INK, 'brand'], ['HYPRLAND', P.cyan, INK],
   ['pacman -Syu', P.yellow, INK], ['NO BLOAT', P.red, PALE], ['git push --force', P.magenta, INK], ['OMARCHY', P.green, INK], [':wq', INK, PALE], ['LABZERO', NAVY(), 'brand'], ['grep apex', P.orange, INK], ['FULL SEND', P.blue, PALE]];
 const BOARDS = () => [

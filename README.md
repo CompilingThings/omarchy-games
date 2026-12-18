@@ -13,7 +13,7 @@ Then open **Game Vibes** from the app launcher. `omarchy-games/install avalanche
 ![Daily Driver](docs/daily-driver.jpg)
 
 A 24-hour race in five minutes. Drive from the afternoon through sunset, night and sunrise on six tracks: a forest, a canyon, a rainy harbour,
-a city, the mountains and the northern lights. Seven prototypes to beat, slower cars to lap, fuel and tyres to look after.
+a city, the mountains and the northern lights. Seven prototypes to beat, slower cars to lap, and a crew of penguins in the pits with fuel and fresh tyres.
 
 | | Keyboard | Controller |
 |---|---|---|

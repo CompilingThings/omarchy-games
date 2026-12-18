@@ -6,7 +6,7 @@ from padkit import add_pad, save
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'; OUT = os.path.expanduser('~/Games/vibes/daily-driver/')
 t = open('/usr/share/omarchy/default/agents/skills/omarchy-make-game/template.html').read()
 js = open(HERE + 'game.js').read()
-for part in ['drive', 'kit', 'cars', 'props', 'trees', 'signs', 'speed', 'sound']: assert js.count(f'// @{part}.js\n') == 1, part; js = js.replace(f'// @{part}.js\n', open(HERE + part + '.js').read() + '\n')
+for part in ['drive', 'kit', 'cars', 'props', 'trees', 'signs', 'bridges', 'pit', 'speed', 'sound']: assert js.count(f'// @{part}.js\n') == 1, part; js = js.replace(f'// @{part}.js\n', open(HERE + part + '.js').read() + '\n')
 js = re.sub(r' *// BAND.*?// END BAND\n', '', js, flags=re.S)
 if 'SONG_OGG' in js: js = js.replace('SONG_OGG', "'" + base64.b64encode(open(HERE + 'song.ogg', 'rb').read()).decode() + "'")   # our own song, recorded by song.py
 def sub(a, b):

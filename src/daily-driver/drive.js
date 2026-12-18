@@ -13,7 +13,7 @@ const TRACKS = [
   { name: 'MOUNT ROOT', land: 'alps', laps: 3, from: 11, hours: 12, half: 6, wall: 8, rain: [], corners: [[370, 0, 50, 0, 'FSTAB'], [590, 270, 60, 16, 'INODE RISE'], [430, 520, 34, 32, 'INODE RISE'], [590, 790, 36, 46, 'CHROOT'], [250, 960, 60, 56, '/DEV/NULL'], [90, 650, 45, 44, 'SYMLINK'], [-140, 860, 36, 48, 'SYMLINK'], [-390, 650, 60, 30, 'UMOUNT DROP'], [-280, 360, 50, 14, 'UMOUNT DROP'], [-540, 230, 45, 4, 'FSCK'], [-460, 0, 45, 0, 'SYNC']] },
   { name: 'COLD BOOT', land: 'polar', laps: 5, from: 15, hours: 18, half: 7, wall: 11, rain: [], corners: [[430, 0, 110, 2, 'POST'], [720, 330, 150, 6, 'BIOS BEND'], [430, 660, 100, 10, 'INITRAMFS'], [70, 500, 110, 8, 'PID 1'], [-150, 830, 60, 4, 'LOGIN:'], [-540, 720, 110, 3, 'DISPLAY 0'], [-640, 290, 130, 2, 'DAEMONS'], [-440, 0, 85, 2, 'READY.']] },
 ];
-const GAP = 2, PIT = { from: -190, to: 190, box: 10, ramp: 70, speed: 26, stop: 3.4 };
+const GAP = 2, PIT = { from: -190, to: 190, box: 10, ramp: 70, speed: 26, stop: 4.2, open: 64 };
 class Circuit {
   constructor(spec) {
     this.spec = spec; this.half = spec.half; const c = spec.corners, n = c.length, pts = [], start = [(c[n - 1][0] + c[0][0]) / 2, (c[n - 1][1] + c[0][1]) / 2, (c[n - 1][3] + c[0][3]) / 2]; this.tight = [];
@@ -62,7 +62,7 @@ class Circuit {
   fromLine(s) { s = this.wrap(s); return s > this.length / 2 ? s - this.length : s; }
   // The pit lane: how far right of the road's middle it runs, or 0 where there is none.
   lane(s) { const q = this.fromLine(s), out = this.half + 7.5; return q < PIT.from || q > PIT.to ? 0 : out * ease3(q, PIT.from, PIT.from + PIT.ramp) * (1 - ease3(q, PIT.to - PIT.ramp, PIT.to)); }
-  wallAt(s, side) { const q = this.fromLine(s), tyres = this.tyres?.[Math.floor(this.wrap(s) / this.step) % this.n] === side ? 2.1 : 0; if (side > 0 && q > PIT.from + 20 && q < PIT.to - 20) return this.half + 1.6; if (side < 0 && Math.abs(q) < 210) return this.half + 2.4; return this.half + this.spec.wall - tyres; }
+  wallAt(s, side) { const q = this.fromLine(s), tyres = this.tyres?.[Math.floor(this.wrap(s) / this.step) % this.n] === side ? 2.1 : 0; if (side > 0 && q > PIT.from + PIT.open && q < PIT.to - PIT.open) return this.half + 1.6; if (side < 0 && Math.abs(q) < 210) return this.half + 2.4; return this.half + this.spec.wall - tyres; }
 }
 
 // --- the car ---
@@ -97,15 +97,15 @@ function settle(c, track, out, dt) {
       if (into > 0) { c.vx -= nx * into * 1.25; c.vz -= nz * into * 1.25; const keep = 1 - lim(into * 0.02, 0.004, 0.4); c.vx *= keep; c.vz *= keep; c.h = turn(c.h + turn(h - c.h) * lim(into * 0.05, 0.02, 0.6)); c.r *= 0.4; if (into > 1.5 && c.hit <= 0) { out.hit = into; c.hit = 1; c.damage = Math.min(1, c.damage + into * 0.012); } }
     }
   }
-  const q = track.fromLine(c.s); if (!c.pit && q > PIT.from && q < PIT.from + 45 && c.d > track.half - (c.box ? 2.6 : -0.1)) { c.pit = { at: 'in', time: 0 }; out.pitIn = true; }
+  const q = track.fromLine(c.s); if (!c.pit && q > PIT.from && (q < PIT.from + 45 && c.box && c.d > track.half - 2.6 || q < PIT.from + 60 && c.d > track.half + 1.2)) { c.pit = { at: 'in', time: 0 }; out.pitIn = true; }
   c.y = track.height(c.s, c.d);
 }
 // In the pit lane the team's computer drives: down to the limit, stop at the box, full tank, new tyres, out again.
 function pitDrive(c, track, dt, out) {
   const q = track.fromLine(c.s), p = c.pit; let want = PIT.speed;
   if (p.at === 'in') { want = Math.min(PIT.speed, Math.sqrt(Math.max(0, PIT.box - q) * 2 * 9) + 0.4); if (q >= PIT.box - 0.6) { p.at = 'stop'; p.time = 0; out.stopped = true; } }
-  if (p.at === 'stop') { want = 0; c.v = 0; p.time += dt; const k = dt / PIT.stop; c.fuel = Math.min(1, c.fuel + k * 1.05); c.tyres = p.time > PIT.stop * 0.5 ? 1 : c.tyres; if (p.time > PIT.stop) { c.damage = 0; c.fuel = 1; p.at = 'out'; out.go = true; } }
-  c.v += lim(want - c.v, -34 * dt, 13 * dt); const next = c.s + c.v * dt, lane = track.lane(next), d = ease(c.d, lane, 6, dt), t = track.place(next, d), dir = c.v > 1 ? Math.atan2(t.z - c.z, t.x - c.x) : c.h;
+  if (p.at === 'stop') { want = 0; c.v = 0; p.time += dt; const k = dt / PIT.stop; c.fuel = Math.min(1, c.fuel + k * 1.05); if (p.time > PIT.stop * 0.4) c.tyres = Math.min(1, c.tyres + k * 2.2); if (p.time > PIT.stop) { c.damage = 0; c.fuel = c.tyres = 1; p.at = 'out'; out.go = true; } }
+  c.v += lim(want - c.v, -34 * dt, 13 * dt); const next = c.s + c.v * dt, lane = track.lane(next), beside_ = q > PIT.from + PIT.open - 3 && q < PIT.to - PIT.open ? track.half + 3 : -99, d = Math.max(beside_, ease(c.d, lane, 6, dt)), t = track.place(next, d), dir = c.v > 1 ? Math.atan2(t.z - c.z, t.x - c.x) : c.h;
   c.h = turn(c.h + turn(dir - c.h) * Math.min(1, dt * 9)); c.x = t.x; c.z = t.z; c.vx = Math.cos(c.h) * c.v; c.vz = Math.sin(c.h) * c.v; c.r = c.steer = c.slip = c.squeal = c.off = 0; c.gas = want > c.v ? 0.6 : 0; c.brake = want < c.v - 1 ? 0.6 : 0;
   // On rails here: the place is known, nothing to look up and no walls to hit.
   const was = c.s; c.s = track.wrap(next); c.d = d; c.dist += c.v * dt; c.i = Math.floor(c.s / track.step) % track.n; if (c.s < was - track.length / 2) out.line = true; c.y = track.height(c.s, c.d);
@@ -131,7 +131,7 @@ function follow(r, track, all, dt, go = true, boost = 1, wet = 0) {
     if (near && Math.abs(near.o.d - (line + r.want)) < 2.7) { const left = near.o.d + track.half, right = track.half - near.o.d; r.side ??= right > left ? 1 : -1; if (Math.min(left, right) < 2.6) r.side = right > left ? 1 : -1; r.want = near.o.d + r.side * 2.9 - line; if (near.gap > 4.5 && near.gap < 11 && Math.abs(near.o.d - r.d) < 2.1) goal = Math.min(goal, near.o.v * 0.99 + (near.gap - 6)); } else if (!near) { r.want = ease(r.want, 0, 0.9, dt); r.side = undefined; }
   }
   const power = gt ? 0.8 : 1, acc = Math.min(12, POWER * power / Math.max(r.v, 9)) - DRAG * r.v * r.v * 0.9; const dv = lim(goal - r.v, -30 * dt, acc * dt); r.brake = ease(r.brake, dv < -6 * dt ? 1 : 0, 12, dt); r.v = Math.max(0, r.v + dv);
-  r.off = r.pit ? 0 : ease(r.off, r.want, 1.9, dt); const aim = r.pit ? line : lim(line + r.off, -track.half + 1.05, track.half - 1.05), od = r.d; r.d += lim(ease(r.d, aim, r.pit ? 5 : 2.6, dt) - r.d, -(1 + r.v * 0.12) * dt, (1 + r.v * 0.12) * dt);
+  r.off = r.pit ? 0 : ease(r.off, r.want, 1.9, dt); const aim = r.pit ? line : lim(line + r.off, -track.half + 1.05, track.half - 1.05), od = r.d; r.d += lim(ease(r.d, aim, r.pit ? 6 : 2.6, dt) - r.d, -(1 + r.v * (r.pit ? 0.3 : 0.12)) * dt, (1 + r.v * (r.pit ? 0.3 : 0.12)) * dt);
   r.s = track.wrap(r.s + r.v * dt); r.dist += r.v * dt; const p = track.place(r.s, r.d); r.x = p.x; r.z = p.z; r.y = track.height(r.s, r.d); r.steer = track.sample(track.k, r.s + 4) * 12; r.h = p.h + (r.v > 2 ? Math.atan2((r.d - od) / dt, Math.max(8, r.v)) : 0);
 }
 // Two cars touching: both are 4.7 by 1.95. They slide off each other; the one behind loses speed.
