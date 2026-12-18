@@ -107,6 +107,7 @@
     <tr><td class="key" data-pad="{L2}">↓</td><td>Brake</td></tr>
     <tr><td class="key" data-pad="{Y}">C</td><td>Change the camera</td></tr>
     <tr><td class="key" data-pad="{X}">L</td><td>Show or hide the racing line</td></tr>
+    <tr><td class="key" data-pad="{L1}">H</td><td>Driving help on or off: it brakes if you come too fast and keeps you on the road</td></tr>
     <tr><td class="key">Pit stop</td><td>Keep right before the bridge. The team drives in, fills up and changes the tyres</td></tr>
     <tr><td class="key">Slipstream</td><td>Drive close behind a car to go faster</td></tr>
     <tr><td class="key">Esc / P</td><td>Pause, resume, back to all games</td></tr>
@@ -243,7 +244,7 @@ addEventListener('resize', () => {
 // Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
 // frame for the screens, and once per simulation step inside update(), so a press is never lost or doubled.
 const ACTIONS = {
-  left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'], brake: ['ArrowDown', 'KeyS', 'ShiftLeft'], view: ['KeyC'], guide: ['KeyL'],
+  left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'], brake: ['ArrowDown', 'KeyS', 'ShiftLeft'], view: ['KeyC'], guide: ['KeyL'], coach: ['KeyH'],
   action: ['Space', 'Enter'], pause: ['Escape', 'KeyP'], leave: ['KeyQ'], mute: ['KeyM'], help: ['Slash'],
 };
 const _held = new Set(), _pressed = new Set(), _stepPressed = new Set();
@@ -408,7 +409,7 @@ function drive(c, track, inn, dt, use = { fuel: 0, tyres: 0 }) {
   const out = {}; c.hit = Math.max(0, c.hit - dt * 3);
   if (c.pit) return pitDrive(c, track, dt, out);
   const u = Math.max(0.1, Math.hypot(c.vx, c.vz)), over = Math.abs(c.d) - track.half; c.kerb = over > -0.5 && over < 1.3 ? 1 : 0; c.off = ease(c.off, over > 1.3 ? 1 : 0, 14, dt);
-  const tyre = 0.82 + 0.18 * Math.min(1, c.tyres * 1.6), grip = (G0 + DOWN * u * u) * (1 - 0.5 * c.off) * tyre * (1 - 0.2 * c.wet);
+  const tyre = 0.82 + 0.18 * Math.min(1, c.tyres * 1.6), grip = (G0 + DOWN * u * u) * (1 - 0.36 * c.off) * tyre * (1 - 0.2 * c.wet);
   c.gas = ease(c.gas, c.fuel > 0 ? inn.gas : inn.gas * 0.45, 12, dt); c.brake = ease(c.brake, inn.brake, 16, dt); c.steer = ease(c.steer, inn.steer, inn.steer * c.steer < 0 || Math.abs(inn.steer) < Math.abs(c.steer) ? 11 : 5.5, dt);
   // Steering asks for a turn a little tighter than the tyres can hold, so too much speed runs wide instead of spinning.
   const most = Math.min(0.12, grip * 1.1 / (u * u)), want = c.steer * most * u * lim(u / 3, 0, 1), beta = turn(Math.atan2(c.vz, c.vx) - c.h), slide = u > 2 ? beta : 0;
@@ -446,6 +447,20 @@ function pitDrive(c, track, dt, out) {
   const was = c.s; c.s = track.wrap(next); c.d = d; c.dist += c.v * dt; c.i = Math.floor(c.s / track.step) % track.n; if (c.s < was - track.length / 2) out.line = true; c.y = track.height(c.s, c.d);
   if (p.at === 'out' && q > PIT.to - 18) { c.pit = null; out.free = true; } return out;
 }
+// Driving help (H turns it off): brakes when the next corner is coming too fast, and nudges the car back when it is about to leave
+// the road. It never goes faster than you ask. Brake for the corners yourself and it only catches mistakes (care stays at 1); keep
+// your foot down while it brakes, and it takes every corner like a careful aunt, so just holding the gas does not win.
+const HELP = { lazy: 0.72, corner: 0.96, spare: 1.5, edge: 1.3, time: 0.6 };
+function coach(c, track, inn, dt) {
+  if (c.pit || c.v < 8) return inn; c.care ??= 1; const u = c.v, out = { ...inn };
+  const goal = Math.min(track.sample(track.fast, c.s + u * 0.15), track.sample(track.fast, c.s + u * 0.4) + 3) * (HELP.lazy + (HELP.corner - HELP.lazy) * c.care) * (1 - 0.1 * c.wet) * (0.9 + 0.1 * Math.min(1, c.tyres * 1.6)) + HELP.spare, over = u - goal;
+  c.care = lim(c.care + dt * (inn.brake > 0.15 || inn.gas < 0.3 ? 0.8 : over > 1 && goal < 78 ? -0.6 : 0.03), 0, 1);
+  if (over > 0 && goal < 78) { out.gas = Math.min(out.gas, lim(1 - over / 2, 0, 1)); out.brake = Math.max(out.brake, lim((over - 1) / 6, 0, 1)); }
+  // Where the car will be a moment from now if nothing changes.
+  const T = HELP.time, way = Math.atan2(c.vz, c.vx) + c.r * T * 0.5, s = c.s + u * T, p = track.place(s, 0), x = c.x + Math.cos(way) * u * T, z = c.z + Math.sin(way) * u * T, d = -(x - p.x) * Math.sin(p.h) + (z - p.z) * Math.cos(p.h), wide = Math.abs(d) - (track.half - HELP.edge);
+  const q = track.fromLine(c.s), pits = d > 0 && c.box && q > PIT.from - 220 && q < PIT.from + 60; if (wide > 0 && !pits) out.steer = lim(out.steer - Math.sign(d) * lim(wide * 0.4, 0, 0.9), -1, 1);
+  return out;
+}
 // A robot at the wheel: looks ahead along the racing line, brakes for what is coming. mind: skill 0..1, wish: metres to the side of the line.
 function think(c, track, mind) {
   const ahead = 7 + c.v * 0.42, s = c.s + ahead, t = track.place(s, lim(track.sample(track.line, s) + (mind.wish ?? 0), -track.half + 1.1, track.half - 1.1)), want = turn(Math.atan2(t.z - c.z, t.x - c.x) - c.h), k = 2 * Math.sin(want) / ahead, u = Math.max(5, c.v), most = Math.min(0.12, (G0 + DOWN * u * u) * 1.1 * (1 - 0.2 * c.wet) / (u * u));
@@ -469,6 +484,10 @@ function follow(r, track, all, dt, go = true, boost = 1, wet = 0) {
   r.off = r.pit ? 0 : ease(r.off, r.want, 1.9, dt); const aim = r.pit ? line : lim(line + r.off, -track.half + 1.05, track.half - 1.05), od = r.d; r.d += lim(ease(r.d, aim, r.pit ? 6 : 2.6, dt) - r.d, -(1 + r.v * (r.pit ? 0.3 : 0.12)) * dt, (1 + r.v * (r.pit ? 0.3 : 0.12)) * dt);
   r.s = track.wrap(r.s + r.v * dt); r.dist += r.v * dt; const p = track.place(r.s, r.d); r.x = p.x; r.z = p.z; r.y = track.height(r.s, r.d); r.steer = track.sample(track.k, r.s + 4) * 12; r.h = p.h + (r.v > 2 ? Math.atan2((r.d - od) / dt, Math.max(8, r.v)) : 0);
 }
+// How good the rivals are: the part of a perfect lap that car i (0 = best) drives on track n. The first track is friendly, the last is not.
+const PACE = [0.875, 0.9, 0.905, 0.905, 0.905, 0.87], skillOf = (i, n) => PACE[n] - i * 0.02;
+// They push when you are in front and ease off when you are far behind, so there is always somebody to race.
+const boostOf = (lead, n) => 1 + (lead > 0 ? 0.065 * Math.min(1, lead / 350) : -(0.13 - n * 0.01) * Math.min(1, -lead / 420));
 // Two cars touching: both are 4.7 by 1.95. They slide off each other; the one behind loses speed.
 function bump(c, r, track) {
   let gap = r.s - c.s; if (gap < -track.length / 2) gap += track.length; if (gap > track.length / 2) gap -= track.length; const side = r.d - c.d, dx = 4.65 - Math.abs(gap), dz = 1.95 - Math.abs(side); if (dx <= 0 || dz <= 0 || c.pit || r.pit) return 0;
@@ -3046,7 +3065,7 @@ function drawSound(dt) {
 }
 
 // --- the race -----------------------------------------------------------------------------------------------
-let me = null, rivals = [], S = null, pick_ = clamp(saved.get('track', 0), 0, TRACKS.length - 1), banner = 0, told = {}, overAt = 0, fade = 0, view = saved.get('view', 0), guide = saved.get('guide', true), ghost = null, demoAt = 0, use = { fuel: 0, tyres: 0 };
+let me = null, rivals = [], S = null, pick_ = clamp(saved.get('track', 0), 0, TRACKS.length - 1), banner = 0, told = {}, overAt = 0, fade = 0, view = saved.get('view', 0), guide = saved.get('guide', true), helped = saved.get('help', true), ghost = null, demoAt = 0, use = { fuel: 0, tyres: 0 };
 let bests = saved.get('bests', {});                                  // per track: [place, time]
 const clock = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`, ORDINAL = ['', '1ST', '2ND', '3RD', '4TH', '5TH', '6TH', '7TH', '8TH'], MEDALS = ['', 'BRONZE', 'SILVER', 'GOLD'], medal = p => (!p ? 0 : p === 1 ? 3 : p <= 3 ? 2 : 1), PLACES = { forest: 'forest', canyon: 'desert canyon', harbour: 'harbour, rain at night', city: 'city streets at night', alps: 'mountains', polar: 'snow and northern lights' };
 formatScore = v => clock(v);
@@ -3086,7 +3105,7 @@ function reset() { if (state === 'won' && medal(S.place) >= 2) choose(1, true); 
 // The cars line up behind each other and roll over the line together, as they do in these races.
 function begin(show_) {
   const rnd = seeded(spec.name.length * 13 + 5), total = spec.laps * track.length, line = 14; me = makeCar(track, -62, -2); me.v = 42; me.vx = Math.cos(me.h) * 42; me.vz = Math.sin(me.h) * 42; me.pit = null; me.dist = -62;
-  rivals = NAMES.map((name, i) => { const r = makeRival(track, -62 + (4 - i + (i > 3 ? -1 : 0)) * line, 'proto', 0.985 - i * 0.013 - (5 - pick_) * 0.008, name); r.d = i % 2 ? 2.2 : -2.2; r.color = TEAM[i]; r.box = i % 3; r.stops = [total * (0.36 + 0.28 * rnd())]; r.v = 42; return r; }); GTS.forEach((name, i) => { const r = makeRival(track, 300 + (i + 0.3 * rnd()) * (track.length - 500) / 6, 'gt', 0.95 + 0.04 * rnd(), name); r.dist = -1e6; r.color = GTC[i]; r.v = 40; rivals.push(r); });
+  rivals = NAMES.map((name, i) => { const r = makeRival(track, -62 + (4 - i + (i > 3 ? -1 : 0)) * line, 'proto', skillOf(i, pick_), name); r.d = i % 2 ? 2.2 : -2.2; r.color = TEAM[i]; r.box = i % 3; r.stops = [total * (0.36 + 0.28 * rnd())]; r.v = 42; return r; }); GTS.forEach((name, i) => { const r = makeRival(track, 300 + (i + 0.3 * rnd()) * (track.length - 500) / 6, 'gt', 0.95 + 0.04 * rnd(), name); r.dist = -1e6; r.color = GTC[i]; r.v = 40; rivals.push(r); });
   for (const r of rivals) r.spin = 0; use = { fuel: 1 / (total * 0.64), tyres: 0.62 / (total * 0.64) }; S = { time: 0, lap: 1, lapAt: 0, lastLap: 0, fast: 0, place: 5, stops: 0, passed: 0, hits: 0, spin: 0, shake: 0, smoke: 0, corner: '', cornerAt: 0, demo: show_, hold: 0 }; banner = overAt = 0; told = {}; score = 0; eye.fresh = true; $('banner')?.classList.remove('show'); setHour(spec.from, rainAt(0)); refillSoon = true;
 }
 const rainAt = p => (spec.rain.length ? smoothstep(p, spec.rain[0], spec.rain[0] + 0.07) * (1 - smoothstep(p, spec.rain[1], spec.rain[1] + 0.12)) : 0);
@@ -3098,7 +3117,7 @@ function tick(dt, auto) {
   const total = spec.laps * track.length, part = clamp(me.dist / total, 0, 1), field = [...rivals, me], brake = Math.max(trigger(6), isHeld('brake') ? 1 : 0), inn = auto ? robot() : { gas: Math.max(trigger(7), isHeld('action') || isHeld('up') ? 1 : 0), brake, steer: steering() };
   // Steering with keys is all or nothing, so hold it a little softer at speed. The robot only helps to hold the car straight, never to turn it.
   if (!auto && !pad.x) inn.steer *= lerp(1, 0.8, clamp(me.v / 80, 0, 1)); me.wet = wet; let tow = 0; for (const r of rivals) { let gap = r.s - me.s; if (gap < -track.length / 2) gap += track.length; if (gap > 4 && gap < 34 && Math.abs(r.d - me.d) < 1.5) tow = Math.max(tow, 1 - gap / 38); } me.tow = damp(me.tow, tow, 3, dt);
-  const was = me.damage, o = drive(me, track, inn, dt, show_ ? undefined : use); S.spin += me.v * dt / 0.35; for (const r of rivals) { const lead = me.dist - r.dist, push = r.kind === 'gt' ? 1 : 1 + clamp(lead / 450, -1, 1) * (lead > 0 ? 0.035 : 0.07); follow(r, track, field, dt, true, push, wet); r.spin += r.v * dt / 0.35; const b = bump(me, r, track); if (b && me.hit <= 0) { me.hit = 1; S.shake = Math.max(S.shake, b * 0.22); S.hits++; play('touch', b); me.damage = Math.min(1, me.damage + 0.007 * b); for (let i = 0; i < 8; i++) spark(0, me.x + fxr(-1, 1), me.y + 0.4, me.z + fxr(-1, 1), me.vx * 0.6 + fxr(-4, 4), fxr(1, 5), me.vz * 0.6 + fxr(-4, 4), P.yellow, fxr(0.2, 0.6), fxr(0.04, 0.1)); } }
+  const was = me.damage, o = drive(me, track, helped && !auto ? coach(me, track, inn, dt) : inn, dt, show_ ? undefined : use); S.spin += me.v * dt / 0.35; for (const r of rivals) { const lead = me.dist - r.dist, push = r.kind === 'gt' ? 1 : boostOf(lead, pick_); follow(r, track, field, dt, true, push, wet); r.spin += r.v * dt / 0.35; const b = bump(me, r, track); if (b && me.hit <= 0) { me.hit = 1; S.shake = Math.max(S.shake, b * 0.22); S.hits++; play('touch', b); me.damage = Math.min(1, me.damage + 0.007 * b); for (let i = 0; i < 8; i++) spark(0, me.x + fxr(-1, 1), me.y + 0.4, me.z + fxr(-1, 1), me.vx * 0.6 + fxr(-4, 4), fxr(1, 5), me.vz * 0.6 + fxr(-4, 4), P.yellow, fxr(0.2, 0.6), fxr(0.04, 0.1)); } }
   for (let i = 0; i < 2; i++) for (let a = 0; a < rivals.length; a++) for (let b = a + 1; b < rivals.length; b++) { const p = rivals[a], q = rivals[b], g = turnGap(q.s - p.s); if (!p.pit && !q.pit && Math.abs(g) < 4.6 && Math.abs(p.d - q.d) < 2) { const s = Math.sign(p.d - q.d) || 1; p.d += s * dt * 2; q.d -= s * dt * 2; (g > 0 ? p : q).v *= 1 - dt * 1.5; } }
   if (o.hit) { S.shake = Math.max(S.shake, Math.min(0.9, o.hit * 0.07)); play('wall', o.hit); for (let i = 0; i < Math.min(26, 6 + o.hit * 2); i++) spark(i % 3 ? 0 : 1, me.x + Math.sign(me.d) * -Math.sin(me.h), me.y + fxr(0.2, 0.8), me.z + Math.sign(me.d) * Math.cos(me.h), me.vx * fxr(0.3, 0.9) + fxr(-3, 3), fxr(1, 6), me.vz * fxr(0.3, 0.9) + fxr(-3, 3), i % 3 ? P.orange : PALE, fxr(0.3, 0.9), i % 3 ? fxr(0.05, 0.12) : 1); }
   if (show_) { me.damage = 0; return; }
@@ -3106,7 +3125,7 @@ function tick(dt, auto) {
   if (o.line && me.dist > 50) { const lap = Math.round(me.dist / track.length); S.lastLap = S.lapAt; const quick = !S.fast || S.lapAt < S.fast; if (quick) S.fast = S.lapAt; S.lapAt = 0; S.lap = lap + 1; if (lap >= spec.laps) return stop(); play('lap', quick); say(S.lap === spec.laps ? 'LAST LAP' : `LAP ${S.lap} OF ${spec.laps}`, `${clock(S.lastLap)}${quick && lap > 1 ? ' · your fastest' : ''}`, 2, !!me.pit); }
   if (o.pitIn) { S.stops++; say('PIT LANE', 'the team drives in', 1.8, true); play('pit'); } if (o.stopped) { say('FUEL AND TYRES', '', 2.6, true); play('work'); } if (o.go) { say('GO GO GO', '', 1); play('gate', 1); }
   const q = track.fromLine(me.s), thirsty = me.fuel < use.fuel * (total - me.dist) * 1.02; if (S.time > 13 && S.lap === 1) hint('crew', 'Fuel and tyres will not last: the penguins wait in the pits', 4); me.box = S.thirsty = thirsty && me.fuel < 0.42 && !me.pit; if (S.thirsty && q < PIT.from && q > PIT.from - 700 && !me.pit) hint('pit' + S.lap, 'Time for fuel and tyres: follow the blue arrows on the RIGHT', 3.6); if (S.thirsty && me.fuel < 0.33 && !told['low' + S.stops]) { told['low' + S.stops] = true; say('BOX THIS LAP', 'fuel and tyres are going down', 2.4); play('low'); } if (me.fuel <= 0 && !told.dry) { told.dry = true; say('OUT OF FUEL', 'half power: get to the pits', 3); play('dry'); }
-  if (S.time > 0.6) hint('go', `Hold ${on('SPACE', 'R2')} for gas · ${on('↓', 'L2')} brakes · ${on('← →', 'stick')} steers`, 4); if (S.time > 7 && banner <= 0) hint('line', 'Follow the arrows: green is gas, red is brake', 3.4); if (S.time > 14 && banner <= 0) hint('view', `${on('C', 'Y')} changes the camera · ${on('L', 'X')} hides the arrows`, 3.4); if (night > 0.6 && banner <= 0) hint('night', 'Night. Lights on.', 2.4); if (wet > 0.4 && banner <= 0) hint('rain', 'Rain! Brake earlier', 2.6);
+  if (S.time > 0.6) hint('go', `Hold ${on('SPACE', 'R2')} for gas · ${on('↓', 'L2')} brakes · ${on('← →', 'stick')} steers`, 4); if (S.time > 7 && banner <= 0) hint('line', 'Follow the arrows: green is gas, red is brake', 3.4); if (S.time > 14 && banner <= 0) hint('view', `${on('C', 'Y')} changes the camera · ${on('L', 'X')} hides the arrows`, 3.4); if (S.time > 24 && banner <= 0 && helped) hint('coach', `Driving help is on · ${on('H', 'L1')} turns it off`, 3.4); if (S.time > 30 && banner <= 0 && helped && me.care < 0.35) hint('lazy', 'Brake before the corners yourself: that is faster than the help', 4); if (night > 0.6 && banner <= 0) hint('night', 'Night. Lights on.', 2.4); if (wet > 0.4 && banner <= 0) hint('rain', 'Rain! Brake earlier', 2.6);
   for (const g of track.gateways) { const gap = turnGap(me.s - g.s); if (gap >= 0 && gap < me.v * dt * 1.5 + 0.5 && S.corner !== g.name) { S.corner = g.name; S.cornerAt = 2.6; } }
 }
 // The robot at our wheel (title screen, finish and tests): passes on the side with more room.
@@ -3117,7 +3136,7 @@ function robot() {
 }
 const turnGap = g => (g > track.length / 2 ? g - track.length : g < -track.length / 2 ? g + track.length : g);
 function update(step) {
-  if (wasPressed('view')) { view = (view + 1) % 3; saved.set('view', view); eye.fresh = true; play('tick1'); } if (wasPressed('guide')) { guide = !guide; saved.set('guide', guide); play('tick1'); }
+  if (wasPressed('view')) { view = (view + 1) % 3; saved.set('view', view); eye.fresh = true; play('tick1'); } if (wasPressed('guide')) { guide = !guide; saved.set('guide', guide); play('tick1'); } if (wasPressed('coach')) { helped = !helped; saved.set('help', helped); say('DRIVING HELP ' + (helped ? 'ON' : 'OFF'), helped ? 'it catches you in the corners' : 'all yours', 1.6, true); play('tick1'); }
   tick(step, !!window.__robot); score = S.time;
 }
 function stop() {
@@ -3202,7 +3221,7 @@ for (const action in ACTIONS) ACTIONS[action].push('Pad:' + action);
 const pad = { x: 0, down: new Set(), used: false, names: null, now: null };
 const PAD_NAMES = { xbox: { A: 'A', B: 'B', X: 'X', Y: 'Y', L1: 'LB', R1: 'RB', L2: 'LT', R2: 'RT', start: 'Menu', select: 'View' }, sony: { A: '✕', B: '○', X: '□', Y: '△', L1: 'L1', R1: 'R1', L2: 'L2', R2: 'R2', start: 'Options', select: 'Share' }, nintendo: { A: 'B', B: 'A', X: 'Y', Y: 'X', L1: 'L', R1: 'R', L2: 'ZL', R2: 'ZR', start: '+', select: '−' } };
 const PAD_MAP = {   // what each button means on each screen. 0-3 bottom, right, left, top; 4-7 shoulders; 8 select, 9 start
-  playing: { action: [0], brake: [1], guide: [2], view: [3], pause: [9], mute: [8] },
+  playing: { action: [0], brake: [1], guide: [2], view: [3], coach: [4], pause: [9], mute: [8] },
   paused: { pause: [0, 9], leave: [1], mute: [8] },
   help: { action: [0, 1, 2, 3, 8, 9] },
   menu: { action: [0, 2, 9], pause: [1], help: [3], mute: [8] },

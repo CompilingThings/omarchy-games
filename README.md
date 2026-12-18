@@ -21,6 +21,7 @@ a city, the mountains and the northern lights. Seven prototypes to beat, slower 
 | Steer | ← → | Stick |
 | Change the camera | C | △ / Y |
 | Racing line on or off | L | □ / X |
+| Driving help on or off | H | L1 / LB |
 | Pit stop | Follow the blue arrows on the right | |
 
 ## Braap

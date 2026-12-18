@@ -73,7 +73,7 @@ function drive(c, track, inn, dt, use = { fuel: 0, tyres: 0 }) {
   const out = {}; c.hit = Math.max(0, c.hit - dt * 3);
   if (c.pit) return pitDrive(c, track, dt, out);
   const u = Math.max(0.1, Math.hypot(c.vx, c.vz)), over = Math.abs(c.d) - track.half; c.kerb = over > -0.5 && over < 1.3 ? 1 : 0; c.off = ease(c.off, over > 1.3 ? 1 : 0, 14, dt);
-  const tyre = 0.82 + 0.18 * Math.min(1, c.tyres * 1.6), grip = (G0 + DOWN * u * u) * (1 - 0.5 * c.off) * tyre * (1 - 0.2 * c.wet);
+  const tyre = 0.82 + 0.18 * Math.min(1, c.tyres * 1.6), grip = (G0 + DOWN * u * u) * (1 - 0.36 * c.off) * tyre * (1 - 0.2 * c.wet);
   c.gas = ease(c.gas, c.fuel > 0 ? inn.gas : inn.gas * 0.45, 12, dt); c.brake = ease(c.brake, inn.brake, 16, dt); c.steer = ease(c.steer, inn.steer, inn.steer * c.steer < 0 || Math.abs(inn.steer) < Math.abs(c.steer) ? 11 : 5.5, dt);
   // Steering asks for a turn a little tighter than the tyres can hold, so too much speed runs wide instead of spinning.
   const most = Math.min(0.12, grip * 1.1 / (u * u)), want = c.steer * most * u * lim(u / 3, 0, 1), beta = turn(Math.atan2(c.vz, c.vx) - c.h), slide = u > 2 ? beta : 0;
@@ -111,6 +111,20 @@ function pitDrive(c, track, dt, out) {
   const was = c.s; c.s = track.wrap(next); c.d = d; c.dist += c.v * dt; c.i = Math.floor(c.s / track.step) % track.n; if (c.s < was - track.length / 2) out.line = true; c.y = track.height(c.s, c.d);
   if (p.at === 'out' && q > PIT.to - 18) { c.pit = null; out.free = true; } return out;
 }
+// Driving help (H turns it off): brakes when the next corner is coming too fast, and nudges the car back when it is about to leave
+// the road. It never goes faster than you ask. Brake for the corners yourself and it only catches mistakes (care stays at 1); keep
+// your foot down while it brakes, and it takes every corner like a careful aunt, so just holding the gas does not win.
+const HELP = { lazy: 0.72, corner: 0.96, spare: 1.5, edge: 1.3, time: 0.6 };
+function coach(c, track, inn, dt) {
+  if (c.pit || c.v < 8) return inn; c.care ??= 1; const u = c.v, out = { ...inn };
+  const goal = Math.min(track.sample(track.fast, c.s + u * 0.15), track.sample(track.fast, c.s + u * 0.4) + 3) * (HELP.lazy + (HELP.corner - HELP.lazy) * c.care) * (1 - 0.1 * c.wet) * (0.9 + 0.1 * Math.min(1, c.tyres * 1.6)) + HELP.spare, over = u - goal;
+  c.care = lim(c.care + dt * (inn.brake > 0.15 || inn.gas < 0.3 ? 0.8 : over > 1 && goal < 78 ? -0.6 : 0.03), 0, 1);
+  if (over > 0 && goal < 78) { out.gas = Math.min(out.gas, lim(1 - over / 2, 0, 1)); out.brake = Math.max(out.brake, lim((over - 1) / 6, 0, 1)); }
+  // Where the car will be a moment from now if nothing changes.
+  const T = HELP.time, way = Math.atan2(c.vz, c.vx) + c.r * T * 0.5, s = c.s + u * T, p = track.place(s, 0), x = c.x + Math.cos(way) * u * T, z = c.z + Math.sin(way) * u * T, d = -(x - p.x) * Math.sin(p.h) + (z - p.z) * Math.cos(p.h), wide = Math.abs(d) - (track.half - HELP.edge);
+  const q = track.fromLine(c.s), pits = d > 0 && c.box && q > PIT.from - 220 && q < PIT.from + 60; if (wide > 0 && !pits) out.steer = lim(out.steer - Math.sign(d) * lim(wide * 0.4, 0, 0.9), -1, 1);
+  return out;
+}
 // A robot at the wheel: looks ahead along the racing line, brakes for what is coming. mind: skill 0..1, wish: metres to the side of the line.
 function think(c, track, mind) {
   const ahead = 7 + c.v * 0.42, s = c.s + ahead, t = track.place(s, lim(track.sample(track.line, s) + (mind.wish ?? 0), -track.half + 1.1, track.half - 1.1)), want = turn(Math.atan2(t.z - c.z, t.x - c.x) - c.h), k = 2 * Math.sin(want) / ahead, u = Math.max(5, c.v), most = Math.min(0.12, (G0 + DOWN * u * u) * 1.1 * (1 - 0.2 * c.wet) / (u * u));
@@ -134,6 +148,10 @@ function follow(r, track, all, dt, go = true, boost = 1, wet = 0) {
   r.off = r.pit ? 0 : ease(r.off, r.want, 1.9, dt); const aim = r.pit ? line : lim(line + r.off, -track.half + 1.05, track.half - 1.05), od = r.d; r.d += lim(ease(r.d, aim, r.pit ? 6 : 2.6, dt) - r.d, -(1 + r.v * (r.pit ? 0.3 : 0.12)) * dt, (1 + r.v * (r.pit ? 0.3 : 0.12)) * dt);
   r.s = track.wrap(r.s + r.v * dt); r.dist += r.v * dt; const p = track.place(r.s, r.d); r.x = p.x; r.z = p.z; r.y = track.height(r.s, r.d); r.steer = track.sample(track.k, r.s + 4) * 12; r.h = p.h + (r.v > 2 ? Math.atan2((r.d - od) / dt, Math.max(8, r.v)) : 0);
 }
+// How good the rivals are: the part of a perfect lap that car i (0 = best) drives on track n. The first track is friendly, the last is not.
+const PACE = [0.875, 0.9, 0.905, 0.905, 0.905, 0.87], skillOf = (i, n) => PACE[n] - i * 0.02;
+// They push when you are in front and ease off when you are far behind, so there is always somebody to race.
+const boostOf = (lead, n) => 1 + (lead > 0 ? 0.065 * Math.min(1, lead / 350) : -(0.13 - n * 0.01) * Math.min(1, -lead / 420));
 // Two cars touching: both are 4.7 by 1.95. They slide off each other; the one behind loses speed.
 function bump(c, r, track) {
   let gap = r.s - c.s; if (gap < -track.length / 2) gap += track.length; if (gap > track.length / 2) gap -= track.length; const side = r.d - c.d, dx = 4.65 - Math.abs(gap), dz = 1.95 - Math.abs(side); if (dx <= 0 || dz <= 0 || c.pit || r.pit) return 0;
