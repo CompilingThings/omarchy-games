@@ -1,4 +1,5 @@
-// THE GAME — Daily Driver. A 24-hour race in five minutes: x and z lie flat, y is up.
+// THE GAME — Redline. A 24-hour race in five minutes: x and z lie flat, y is up.
+for (const k of ['track', 'view', 'guide', 'bests', 'best']) if (saved.get(k) === null || saved.get(k) === undefined) { const old = localStorage.getItem(`omarchy-game:daily-driver:${k}`); if (old) localStorage.setItem(`omarchy-game:redline:${k}`, old); }   // records from before the new name
 // drive.js holds the tracks and the driving, cars.js and props.js the models, signs.js what is printed, this file the race and the pictures.
 // =============================================================================
 const DARK = PALETTE.mode === 'dark', TAU = Math.PI * 2;

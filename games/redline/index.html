@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Daily Driver</title>
+<title>Redline</title>
 <meta name="description" content="A 24-hour race in five minutes: day, night, rain and pit stops">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); color: var(--foreground); font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace; }
@@ -33,6 +33,7 @@
   #title, #over { background: linear-gradient(color-mix(in srgb, var(--background) 62%, transparent), transparent 34%, transparent 66%, color-mix(in srgb, var(--background) 80%, transparent)); }
   #title > div, #over > div { height: 100vh; box-sizing: border-box; padding: 5vh 20px 5vh; background: none; border: 0; display: flex; flex-direction: column; align-items: center; text-shadow: 0 0 14px var(--background), 0 0 4px var(--background); }
   #title h1, #over h1 { font-size: clamp(50px, 11vh, 118px); line-height: 1; letter-spacing: 10px; margin: 0 -10px 0 0; color: var(--foreground); text-shadow: 0 0 34px color-mix(in srgb, var(--accent) 75%, transparent), 0 4px 0 color-mix(in srgb, var(--accent) 55%, var(--background)); }
+  #title h1 { text-shadow: 0 0 34px color-mix(in srgb, var(--red) 70%, transparent), 0 4px 0 var(--red); }
   #title .gap, #over .gap { flex: 1; }
   #over > div { animation: rise .7s .9s both; }
   @keyframes rise { from { opacity: 0; } }
@@ -78,7 +79,7 @@
 
 <div id="title" class="screen show"><div>
   <div id="sponsor"><span>presented by</span><svg xmlns="http://www.w3.org/2000/svg" width="1279.36" height="486" viewBox="0 0 1279.36 486"><g transform="translate(81 81)"><g transform="translate(34 170)"><mask id="o0" maskUnits="userSpaceOnUse" x="-60" y="-200" width="450" height="400"><rect x="-60" y="-200" width="450" height="400" fill="#fff"/><circle cx="17" cy="103" r="51" fill="#000"/></mask><path d="M0 -170 H34 V86 H330 V120 H0 Z" fill="#F2EFE8" mask="url(#o0)"/><circle cx="104" cy="34" r="12" fill="#F2EFE8" opacity="0.55"/><circle cx="156" cy="-4" r="14" fill="#F2EFE8" opacity="0.65"/><circle cx="208" cy="-46" r="16" fill="#F2EFE8" opacity="0.75"/><circle cx="258" cy="-84" r="18" fill="#F2EFE8" opacity="0.85"/><circle cx="306" cy="-130" r="21" fill="#8FD3FF"/><circle cx="17" cy="103" r="40" fill="none" stroke="#8FD3FF" stroke-width="22"/></g><path transform="translate(427.3 290)" d="M41.16 0L14.7 0L14.7 -147L41.16 -147L41.16 0ZM95.55 2.94L95.55 2.94Q84.42 2.94 75.6 -0.94Q66.78 -4.83 61.64 -12.28Q56.49 -19.74 56.49 -30.45L56.49 -30.45Q56.49 -41.16 61.64 -48.4Q66.78 -55.65 75.91 -59.32Q85.05 -63 96.81 -63L96.81 -63L125.37 -63L125.37 -68.88Q125.37 -76.23 120.75 -80.95Q116.13 -85.68 106.05 -85.68L106.05 -85.68Q96.18 -85.68 91.35 -81.16Q86.52 -76.65 85.05 -69.51L85.05 -69.51L60.69 -77.7Q63.21 -85.68 68.78 -92.29Q74.34 -98.91 83.69 -103Q93.03 -107.1 106.47 -107.1L106.47 -107.1Q127.05 -107.1 139.02 -96.81Q150.99 -86.52 150.99 -66.99L150.99 -66.99L150.99 -28.14Q150.99 -21.84 156.87 -21.84L156.87 -21.84L165.27 -21.84L165.27 0L147.63 0Q139.86 0 134.82 -3.78Q129.78 -7.56 129.78 -13.86L129.78 -13.86L129.78 -14.07L125.79 -14.07Q124.95 -11.55 122.01 -7.45Q119.07 -3.36 112.77 -0.21Q106.47 2.94 95.55 2.94ZM100.17 -18.48L100.17 -18.48Q111.3 -18.48 118.34 -24.67Q125.37 -30.87 125.37 -41.16L125.37 -41.16L125.37 -43.26L98.7 -43.26Q91.35 -43.26 87.15 -40.11Q82.95 -36.96 82.95 -31.29L82.95 -31.29Q82.95 -25.62 87.36 -22.05Q91.77 -18.48 100.17 -18.48ZM239.82 2.94L239.82 2.94Q225.75 2.94 218.19 -1.89Q210.63 -6.72 207.06 -12.6L207.06 -12.6L203.28 -12.6L203.28 0L177.24 0L177.24 -147L203.7 -147L203.7 -92.19L207.48 -92.19Q209.79 -95.97 213.68 -99.33Q217.56 -102.69 223.96 -104.89Q230.37 -107.1 239.82 -107.1L239.82 -107.1Q252.42 -107.1 263.13 -100.9Q273.84 -94.71 280.35 -82.74Q286.86 -70.77 286.86 -53.76L286.86 -53.76L286.86 -50.4Q286.86 -33.39 280.35 -21.42Q273.84 -9.45 263.13 -3.25Q252.42 2.94 239.82 2.94ZM231.84 -20.16L231.84 -20.16Q244.02 -20.16 252.21 -28.03Q260.4 -35.91 260.4 -51.03L260.4 -51.03L260.4 -53.13Q260.4 -68.25 252.32 -76.12Q244.23 -84 231.84 -84L231.84 -84Q219.66 -84 211.47 -76.12Q203.28 -68.25 203.28 -53.13L203.28 -53.13L203.28 -51.03Q203.28 -35.91 211.47 -28.03Q219.66 -20.16 231.84 -20.16Z" fill="#8A8884"/><path transform="translate(707.44 290)" d="M98.7 0L10.92 0L10.92 -31.5L68.04 -78.96L68.04 -82.32L13.02 -82.32L13.02 -104.16L97.02 -104.16L97.02 -72.66L39.9 -25.2L39.9 -21.84L98.7 -21.84L98.7 0ZM163.59 2.94L163.59 2.94Q148.05 2.94 136.19 -3.67Q124.32 -10.29 117.71 -22.36Q111.09 -34.44 111.09 -50.82L111.09 -50.82L111.09 -53.34Q111.09 -69.72 117.6 -81.79Q124.11 -93.87 135.87 -100.48Q147.63 -107.1 163.17 -107.1L163.17 -107.1Q178.5 -107.1 189.84 -100.27Q201.18 -93.45 207.48 -81.37Q213.78 -69.3 213.78 -53.34L213.78 -53.34L213.78 -44.31L137.97 -44.31Q138.39 -33.6 145.95 -26.88Q153.51 -20.16 164.43 -20.16L164.43 -20.16Q175.56 -20.16 180.81 -24.99Q186.06 -29.82 188.79 -35.7L188.79 -35.7L210.42 -24.36Q207.48 -18.9 201.92 -12.49Q196.35 -6.09 187.11 -1.57Q177.87 2.94 163.59 2.94ZM138.18 -64.05L138.18 -64.05L186.9 -64.05Q186.06 -73.08 179.66 -78.54Q173.25 -84 162.96 -84L162.96 -84Q152.25 -84 145.95 -78.54Q139.65 -73.08 138.18 -64.05ZM256.41 0L229.95 0L229.95 -104.16L255.99 -104.16L255.99 -92.4L259.77 -92.4Q262.08 -98.7 267.44 -101.64Q272.79 -104.58 279.93 -104.58L279.93 -104.58L292.53 -104.58L292.53 -81.06L279.51 -81.06Q269.43 -81.06 262.92 -75.7Q256.41 -70.35 256.41 -59.22L256.41 -59.22L256.41 0ZM355.32 2.94L355.32 2.94Q339.78 2.94 327.39 -3.36Q315 -9.66 307.86 -21.63Q300.72 -33.6 300.72 -50.4L300.72 -50.4L300.72 -53.76Q300.72 -70.56 307.86 -82.53Q315 -94.5 327.39 -100.8Q339.78 -107.1 355.32 -107.1L355.32 -107.1Q370.86 -107.1 383.25 -100.8Q395.64 -94.5 402.78 -82.53Q409.92 -70.56 409.92 -53.76L409.92 -53.76L409.92 -50.4Q409.92 -33.6 402.78 -21.63Q395.64 -9.66 383.25 -3.36Q370.86 2.94 355.32 2.94ZM355.32 -20.58L355.32 -20.58Q367.5 -20.58 375.48 -28.45Q383.46 -36.33 383.46 -51.03L383.46 -51.03L383.46 -53.13Q383.46 -67.83 375.59 -75.7Q367.71 -83.58 355.32 -83.58L355.32 -83.58Q343.14 -83.58 335.16 -75.7Q327.18 -67.83 327.18 -53.13L327.18 -53.13L327.18 -51.03Q327.18 -36.33 335.16 -28.45Q343.14 -20.58 355.32 -20.58Z" fill="#F2EFE8"/></g></svg></div>
-  <h1>DAILY DRIVER</h1>
+  <h1>REDLINE</h1>
   <div class="gap"></div>
   <div id="pick"><div id="track"><span class="arrow">◀</span><b id="trackname"></b><span class="arrow">▶</span></div><div id="trackinfo"></div><div id="trackmedal"></div><div id="dots"></div></div>
   <p data-pad="stick to choose a track · {A} to race · {Y} for all controls"><span class="key">←</span> <span class="key">→</span> choose a track · <span class="key">Space</span> to race <span class="dim">· ? for all controls</span></p>
@@ -123,7 +124,7 @@
 // as it opens; the colours written here only stand in without one, so leave them and take
 // every colour in the game from PALETTE.
 // =============================================================================
-const NAME = 'daily-driver';
+const NAME = 'redline';
 const PALETTE = themed({
   mode: 'dark',
   background: '#1a1b26', foreground: '#a9b1d6', accent: '#7aa2f7', muted: '#414868',
@@ -314,7 +315,8 @@ let state = 'title', score = 0, best = saved.get('best', null), shake = 0;
 let _helpFrom = 'title';
 
 // =============================================================================
-// THE GAME — Daily Driver. A 24-hour race in five minutes: x and z lie flat, y is up.
+// THE GAME — Redline. A 24-hour race in five minutes: x and z lie flat, y is up.
+for (const k of ['track', 'view', 'guide', 'bests', 'best']) if (saved.get(k) === null || saved.get(k) === undefined) { const old = localStorage.getItem(`omarchy-game:daily-driver:${k}`); if (old) localStorage.setItem(`omarchy-game:redline:${k}`, old); }   // records from before the new name
 // drive.js holds the tracks and the driving, cars.js and props.js the models, signs.js what is printed, this file the race and the pictures.
 // =============================================================================
 const DARK = PALETTE.mode === 'dark', TAU = Math.PI * 2;

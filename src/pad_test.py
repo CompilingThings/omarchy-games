@@ -32,7 +32,7 @@ MOCK = """<script>(() => {
   });
 })();</script>"""
 t = t.replace('<script type="module">', MOCK + '\n<script type="module">', 1).replace('// The loop: keys', 'window.PADX = () => +steering().toFixed(2); window.SHAKE = v => { shake = v; };\n// The loop: keys', 1)
-if name == 'daily-driver': t = t.replace('// The loop: keys', "window.DRIVE = () => ({ gas: +me.gas.toFixed(1), v: me.v, steer: me.steer, view, guide });\n// The loop: keys", 1)
+if name == 'redline': t = t.replace('// The loop: keys', "window.DRIVE = () => ({ gas: +me.gas.toFixed(1), v: me.v, steer: me.steer, view, guide });\n// The loop: keys", 1)
 if name == 'braap': t = t.replace('// The loop: keys', "window.RIDE = () => ({ gas: +me.gas.toFixed(1), v: me.vx, trick: TRICKS[me.trick]?.name }); window.FLY = () => { if (S.down > 0) { S.down = 0; comeBack(); } me.trick = -1; me.ext = 0; me.y = track.h(me.x) + 9; me.vy = 4; me.ground = false; me.air = 0.2; me.a = me.w = 0; };\n// The loop: keys", 1)
 f = d + 'padtest.html'; open(f, 'w').write(t)
 try: print(name, subprocess.run(['omarchy', 'agent', 'look', 'page', f, '--after', '26000' if name == 'braap' else '14000', '--size', '640x360', '--out', f'/tmp/padtest-{name}.png'], capture_output=True, text=True, timeout=55).stdout)

@@ -1,9 +1,9 @@
-"""Puts the game's pieces into Omarchy's game template -> games/daily-driver/, and Game Vibes on this computer.
-`scratch` as argument also writes ~/Games/vibes/daily-driver/scratch.html, a test copy with a robot driver."""
+"""Puts the game's pieces into Omarchy's game template -> games/redline/, and Game Vibes on this computer.
+`scratch` as argument also writes ~/Games/vibes/redline/scratch.html, a test copy with a robot driver."""
 import base64, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from padkit import add_pad, save
-HERE = os.path.dirname(os.path.abspath(__file__)) + '/'; OUT = os.path.expanduser('~/Games/vibes/daily-driver/')
+HERE = os.path.dirname(os.path.abspath(__file__)) + '/'; OUT = os.path.expanduser('~/Games/vibes/redline/')
 t = open('/usr/share/omarchy/default/agents/skills/omarchy-make-game/template.html').read()
 js = open(HERE + 'game.js').read()
 for part in ['drive', 'kit', 'cars', 'props', 'trees', 'signs', 'bridges', 'pit', 'speed', 'sound']: assert js.count(f'// @{part}.js\n') == 1, part; js = js.replace(f'// @{part}.js\n', open(HERE + part + '.js').read() + '\n')
@@ -18,9 +18,9 @@ def between(a, b, new):
     i = t.index(a); j = t.index(b, i); t = t[:i] + new + t[j:]
 logo = open(os.path.expanduser('~/cyberdeck/labzero-site/brand/labzero-logo/svg/labzero-lockup-on-dark.svg')).read(); logo = re.sub(r'<\?xml.*?\?>|<!--.*?-->', '', logo, flags=re.S).strip()
 between('// THE GAME — replace this whole', '// THE FRAME, PART TWO', js)
-sub('<title>Dodge</title>', '<title>Daily Driver</title>')
+sub('<title>Dodge</title>', '<title>Redline</title>')
 sub('Dodge the falling blocks for as long as you can', 'A 24-hour race in five minutes: day, night, rain and pit stops')
-sub("const NAME = 'dodge'", "const NAME = 'daily-driver'")
+sub("const NAME = 'dodge'", "const NAME = 'redline'")
 sub("const BEST_IS = 'higher';", "let BEST_IS = 'lower';   ")
 sub("const formatScore = value", "let formatScore = value")
 sub("down: ['ArrowDown', 'KeyS'],", "down: ['ArrowDown', 'KeyS'], brake: ['ArrowDown', 'KeyS', 'ShiftLeft'], view: ['KeyC'], guide: ['KeyL'],")
@@ -43,7 +43,7 @@ sub('<tr><td class="key">Space</td><td>Start, play again</td></tr>', '<tr><td cl
 t = add_pad(t)
 sub("playing: { action: [0, 1, 2, 3, 4, 5, 6, 7], pause: [9], mute: [8] }", "playing: { action: [0], brake: [1], guide: [2], view: [3], pause: [9], mute: [8] }")
 PREVIEW = os.environ.get('DD_PREVIEW')                                # a folder for a test copy only
-if not PREVIEW: save('daily-driver', t)
+if not PREVIEW: save('redline', t)
 if PREVIEW or 'scratch' in sys.argv:
     sub("build();\nif (typeof resized", open(HERE + 'bot.js').read() + "\nbuild();\nif (typeof resized")
     open((PREVIEW + '/' if PREVIEW else OUT) + 'scratch.html', 'w').write(t)
