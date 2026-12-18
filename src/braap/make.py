@@ -6,7 +6,7 @@ from padkit import add_pad, save
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'; OUT = os.path.expanduser('~/Games/vibes/braap/')
 t = open('/usr/share/omarchy/default/agents/skills/omarchy-make-game/template.html').read()
 js = open(HERE + 'game.js').read()
-for part in ['ride', 'kit', 'lands', 'bike', 'speed', 'sound']: assert js.count(f'// @{part}.js\n') == 1; js = js.replace(f'// @{part}.js\n', open(HERE + part + '.js').read())
+for part in ['ride', 'tags', 'kit', 'lands', 'bike', 'speed', 'sound']: assert js.count(f'// @{part}.js\n') == 1; js = js.replace(f'// @{part}.js\n', open(HERE + part + '.js').read())
 def sub(a, b):
     global t
     assert t.count(a) >= 1, a
@@ -35,7 +35,7 @@ between('<div id="over"', '<div id="help"', '''<div id="over" class="screen"><di
 </div></div>
 
 ''')
-sub('<tr><td class="key">← → / A D</td><td>Move</td></tr>', '<tr><td class="key">Space / ↑</td><td>Gas</td></tr>\n    <tr><td class="key">← → / A D</td><td>Lean. In the air: hold ← for a backflip, → for a frontflip</td></tr>\n    <tr><td class="key">↓</td><td>Brake</td></tr>')
+sub('<tr><td class="key">← → / A D</td><td>Move</td></tr>', '<tr><td class="key">← → / A D</td><td>Lean. In the air: hold ← for a backflip, → for a frontflip</td></tr>\n    <tr><td class="key">Space</td><td>Gas (or ↑)</td></tr>\n    <tr><td class="key">↓</td><td>Brake</td></tr>')
 sub('<tr><td class="key">Space</td><td>Start, play again</td></tr>', '<tr><td class="key">Fuel</td><td>Every gate fills you up. Flips and passing riders give a little extra</td></tr>')
 t = add_pad(t)
 sub("playing: { action: [0, 1, 2, 3, 4, 5, 6, 7], pause: [9], mute: [8] }", "playing: { action: [0, 2, 3, 5, 7], brake: [1, 4, 6], pause: [9], mute: [8] }")

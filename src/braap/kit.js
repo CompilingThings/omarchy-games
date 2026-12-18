@@ -62,8 +62,8 @@ class Pool {
   }
   end() {
     this.mesh.count = this.n; this.mesh.visible = this.n > 0;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.tint) this.mesh.instanceColor.needsUpdate = true;
+    this.mesh.instanceMatrix.clearUpdateRanges(); this.mesh.instanceMatrix.addUpdateRange(0, this.n * 16); this.mesh.instanceMatrix.needsUpdate = this.n > 0;
+    if (this.tint) { this.mesh.instanceColor.clearUpdateRanges(); this.mesh.instanceColor.addUpdateRange(0, this.n * 3); this.mesh.instanceColor.needsUpdate = this.n > 0; }
     this.n = 0;
   }
 }

@@ -19,15 +19,17 @@ const seeded = n => () => { n = (n + 0x6d2b79f5) >>> 0; let t = Math.imul(n ^ (n
 // --- one material for all models ------------------------------------------------------
 // aMat: own light, how far the wind (or a cheer, below 0) moves it, and how much of the copy's own colour it takes.
 const shared = { uTime: { value: 0 }, uCheer: { value: 0.4 }, uRim: { value: hex('#000000') } };
-function modelMaterial(options = {}) {
+const css = c => (c.isColor ? '#' + c.getHexString() : c);
+// @tags.js
+function modelMaterial(options = {}, tags = null) {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.02, ...options });
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, shared);
+    Object.assign(shader.uniforms, shared); if (tags) Object.assign(shader.uniforms, { uTags: tags.map, uTagAt: tags.rect, uTagBack: tags.back });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aMat; varying vec3 vMat; uniform float uTime, uCheer;')
+      .replace('#include <common>', '#include <common>\nattribute vec3 aMat; varying vec3 vMat; uniform float uTime, uCheer;' + (tags ? ' varying vec3 vTagP, vTagN;' : ''))
       .replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_INSTANCING_COLOR\n vColor.xyz = mix(color, color * instanceColor, aMat.z);\n#endif')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vMat = aMat;
+        vMat = aMat; ${tags ? 'vTagP = position; vTagN = objectNormal;' : ''}
         #ifdef USE_INSTANCING
           vec3 ip = instanceMatrix[3].xyz; float ph = ip.x * 0.7 + ip.z * 1.3;
           if (aMat.y < 0.0) transformed.y += -aMat.y * abs(sin(uTime * 6.5 + ph * 2.7)) * uCheer * step(0.35, fract(ph * 5.7) + uCheer * 0.4);
@@ -35,11 +37,14 @@ function modelMaterial(options = {}) {
           else transformed.xz += aMat.y * position.y * vec2(sin(uTime * 1.7 + ph), cos(uTime * 1.3 + ph * 1.4)) * 0.35;
         #endif`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMat; uniform vec3 uRim;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMat; uniform vec3 uRim;' + (tags ? ' varying vec3 vTagP, vTagN; uniform sampler2D uTags; uniform vec4 uTagAt, uTagBack;' : ''))
+      .replace('#include <color_fragment>', '#include <color_fragment>' + (!tags ? '' : `
+        { vec3 n = normalize(vTagN); vec2 q = vec2(-1.0); float band = 0.0; if (abs(n.z) > 0.45 && abs(n.z) >= abs(n.x)) { q = (vTagP.xy - uTagAt.xy) / uTagAt.zw; band = n.z > 0.0 ? 2.0 : 1.0; } else if (n.x < -0.45) q = (vTagP.zy - uTagBack.xy) / uTagBack.zw;
+          vec2 in2 = step(vec2(0.0), q) * step(q, vec2(1.0)); vec4 tag = textureGrad(uTags, vec2(q.x, (q.y + band) / 3.0), dFdx(vTagP.xy) / uTagAt.zw, dFdy(vTagP.xy) / uTagAt.zw / 3.0); diffuseColor.rgb = mix(diffuseColor.rgb, tag.rgb, tag.a * in2.x * in2.y * step(0.0, uTagBack.z + step(0.5, band))); }`))
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += vColor.rgb * vMat.x * ${DARK ? '1.25' : '0.4'} + uRim * step(abs(vMat.y), 0.001) * pow(1.0 - saturate(dot(normalize(vViewPosition), normal)), 3.0);`);
   };
-  material.customProgramCacheKey = () => 'braap-' + JSON.stringify(Object.keys(options));
+  material.customProgramCacheKey = () => 'braap-' + !!tags + JSON.stringify(Object.keys(options));
   return material;
 }
 
@@ -60,7 +65,7 @@ function groundAt(x, z) {
   if (L.sea && z < 0) y = lerp(y, LIQUID - 4, smoothstep(out, 20, 66));
   return k >= 1 ? y : lerp(track.h(x), y, k);
 }
-const CHUNK = 40, NEAR = [21, 15.5, 12, 9, 7, 5.6, 4.6, 3.9, 3.1, 2.2, 1.1, 0, -1.1, -2.2, -3.3, -4.4, -5.2, -5.9, -6.7, -7.8, -9.4, -11.5, -14.5], FARZ = [-14.5, -19, -25, -32, -41, -52, -65, -80, -100, -125, -155, -195];
+const CHUNK = 40, NEAR = [21, 15.5, 12, 9, 7, 5.6, 4.6, 3.9, 3.1, 2.2, 1.1, 0, -1.1, -2.2, -3.3, -4.4, -5.2, -5.9, -6.7, -7.8, -9.4, -11.5, -14.5], FARZ = [-13.4, -14.5, -19, -25, -32, -41, -52, -65, -80, -100, -125, -155, -195];
 let chunks = new Map(), detail = null, groundMat = null;
 function bakeDetail() {
   // One small tile of ground, used everywhere: which way it tilts (r, g), how high (b), and fine pebbles (a).
@@ -101,7 +106,7 @@ function buildGround() {
 function colourAt(x, z, y, slope, c) {
   // Dry earth on the track, the land's own cover beside it.
   const out = z < BACK ? BACK - z : z > FRONT ? z - FRONT : 0, k = smoothstep(out, 0.4, 3.5), n = vn(x * 0.12, z * 0.15), soil = of(L.soil);
-  c.copy(soil).lerp(WHITE, DARK ? 0.1 : 0.25); if (out < 1.2) c.lerp(_c.copy(soil).lerp(BLACK, LK === 'volcano' ? 0.45 : 0.3), 1 - smoothstep(out, 0, 1.2)); if (out <= 0) { const line = Math.exp(-(((z + 0.1) / 0.5) ** 2)) + 0.8 * Math.exp(-(((z + 2.3) / 0.5) ** 2)) + 0.6 * Math.exp(-(((z + 4) / 0.5) ** 2)); c.lerp(BLACK, 0.26 * line * (0.6 + 0.4 * n)); }
+  c.copy(soil).lerp(WHITE, DARK ? 0.1 : 0.25); if (out < 1.2) c.lerp(_c.copy(soil).lerp(BLACK, LK === 'volcano' ? 0.45 : 0.3), (DARK ? 1 : 0.35) * (1 - smoothstep(out, 0, 1.2))); if (out <= 0) { const line = Math.exp(-(((z + 0.1) / 0.5) ** 2)) + 0.8 * Math.exp(-(((z + 2.3) / 0.5) ** 2)) + 0.6 * Math.exp(-(((z + 4) / 0.5) ** 2)); c.lerp(BLACK, 0.26 * line * (0.6 + 0.4 * n)); }
   if (L.tufts > 30) { _c.copy(L.grass).lerp(BLACK, 0.12 + 0.2 * n); c.lerp(_c, k * clamp((L.tufts - 20) / 130, 0.1, 1) * smoothstep(n + slope * 0.2, 0.15, 0.6)); }
   if (L.sea && y < LIQUID + 5) c.lerp(L.strata, smoothstep(LIQUID + 5 - y, 0, 4) * 0.6);
   if (LK === 'moon') c.lerp(WHITE, 0.08 * n);
@@ -111,76 +116,96 @@ const _c = new THREE.Color();
 function strip(x0, rows, cols) {
   const N = cols.length, M = rows.length, pos = new Float32Array(N * M * 3), nor = new Float32Array(N * M * 3), col = new Float32Array(N * M * 3), tr = new Float32Array(N * M), index = [], c = new THREE.Color();
   for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) {
-    const k = j * N + i, x = cols[i], z = rows[j], y = groundAt(x, z), e = rows === NEAR ? 0.2 : 1.4, dx = (groundAt(x + e, z) - groundAt(x - e, z)) / (2 * e), dz = (groundAt(x, z + e) - groundAt(x, z - e)) / (2 * e), l = Math.hypot(dx, 1, dz);
+    const k = j * N + i, x = cols[i], z = rows[j], y = groundAt(x, z) - (rows === FARZ && j === 0 ? 1.2 : 0), e = rows === NEAR ? 0.2 : 1.4, dx = (groundAt(x + e, z) - groundAt(x - e, z)) / (2 * e), dz = (groundAt(x, z + e) - groundAt(x, z - e)) / (2 * e), l = Math.hypot(dx, 1, dz);
     pos.set([x, y, z], k * 3); nor.set([-dx / l, 1 / l, -dz / l], k * 3); colourAt(x, z, y, 1 / l, c); col.set([c.r, c.g, c.b], k * 3); tr[k] = z <= FRONT + 0.1 && z >= BACK - 0.1 ? 1 : 0;
     if (i < N - 1 && j < M - 1) index.push(k, k + 1, k + N, k + 1, k + N + 1, k + N);
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('aTrack', new THREE.BufferAttribute(tr, 1)); g.setIndex(index);
-  const m = new THREE.Mesh(g, groundMat); m.receiveShadow = true; m.castShadow = rows === NEAR; m.frustumCulled = false; scene.add(m); return m;
+  const m = new THREE.Mesh(g, groundMat); m.receiveShadow = true; m.castShadow = rows === NEAR; scene.add(m); return m;
 }
 const _rows = () => [NEAR, FARZ];
-function makeChunk(n) {
+// A piece of land in three sittings, so no single picture has to wait for all of it.
+function* makeChunk(n) {
   const x0 = n * CHUNK, x1 = x0 + CHUNK, cols = []; for (let x = x0; x <= x1; x += 0.5) cols.push(x);
   for (const k of track.k) if (k.x > x0 && k.x < x1 && Math.abs(k.x * 2 - Math.round(k.x * 2)) > 0.04) cols.push(k.x);
   cols.sort((a, b) => a - b); const wide = []; for (let x = x0; x <= x1; x += 4) wide.push(x);
-  const c = { meshes: [strip(x0, NEAR, cols), strip(x0, FARZ, wide)], props: [] }; decorate(c, n, x0, x1); chunks.set(n, c); return c;
+  const c = { meshes: [], props: [] }; c.meshes.push(strip(x0, NEAR, cols)); chunks.set(n, c); yield; c.meshes.push(strip(x0, FARZ, wide)); yield; decorate(c, n, x0, x1); refillSoon = true;
 }
+let building = null;
 function dropChunk(n) { for (const m of chunks.get(n).meshes) { scene.remove(m); m.geometry.dispose(); } chunks.delete(n); }
 
 // --- what stands on it ---------------------------------------------------------------------
-let fixed = {}, live = {}, soft, crisp;
+let fixed = {}, live = {}, paper = {}, soft, crisp;
 const inGap = (x, room = 2) => track.gaps.some(g => x > g.a - room && x < g.b + room);
 function model(name) {
   const kind = +(/\d+$/.exec(name)?.[0] ?? 0), base = name.replace(/\d+$/, '');
   if (base === 'rock') return MODELS.boulder(LK === 'stadium' ? LANDS.mesa.rock : L.rock)(1 + kind * 4);
-  if (base === 'tuft') return MODELS.tuft(L.grass); if (base === 'flag') return MODELS.flag([hex(P.accent), HOT, hex(P.red), PALE][kind]); if (base === 'fan') return fanModel();
+  if (base === 'banner') return bannerModel([hex(P.accent), hex(P.magenta)][kind]); if (base === 'tuft') return MODELS.tuft(L.grass); if (base === 'flag') return MODELS.flag([hex(P.accent), HOT, hex(P.red), PALE][kind]); if (base === 'fan') return fanModel();
   return MODELS[base](kind);
 }
 function fixedPool(name) {
   const key = (/^(rock|tuft)/.test(name) ? LK + ':' : '') + name; if (fixed[key]) return fixed[key];
   if (name.startsWith('board')) return fixed[key] = new Pool(new THREE.PlaneGeometry(4, 1).translate(0, 0.72, 0), 40, boardMaterial(+name.slice(5)));
-  const people = name === 'person' || name === 'fan';
-  return fixed[key] = new Pool(model(name), name === 'tuft' ? 2600 : name === 'fan' ? 2600 : people ? 500 : 260, /^(rock|spike)/.test(name) ? crisp : soft, { tint: people, shadow: !['tuft', 'fan', 'butte0', 'butte1', 'cone', 'stand'].includes(name) });
+  const people = name === 'person' || name === 'fan', printed = { flag: () => sheet([-0.98, 1.1, 0.96, 0.52], null, [['ICON', -0.5, 1.36, 0.3, INK]], 256), banner: () => sheet([-0.1, 0.4, 1.3, 4.6], null, [['OMARCHY', 0.52, 2.55, 3.1, PALE, Math.PI / 2]], 256), boat: () => sheet([-3, 0, 6, 8], null, [['ICON', -0.9, 3, 1.1, INK]], 256) }[name.replace(/\d+$/, '')];
+  return fixed[key] = new Pool(model(name), name === 'tuft' ? 2600 : name === 'fan' ? 2600 : people ? 500 : 260, printed ? paper[name.replace(/\d+$/, '')] ??= modelMaterial({}, printed()) : /^(rock|spike)/.test(name) ? crisp : soft, { tint: people, shadow: !['tuft', 'fan', 'butte0', 'butte1', 'cone', 'stand'].includes(name) });
+}
+// A tall bent flag on a pole, and the airship over the stadium.
+function bannerModel(color) {
+  const kit = new Kit(), shape = new THREE.Shape([[0.06, 0.6], [0.95, 0.9], [1.0, 3.6], [0.86, 4.35], [0.5, 4.8], [0.06, 4.9]].map(p => new THREE.Vector2(...p))), dark = color.clone().lerp(BLACK, 0.3);
+  kit.add(cyl(0.035, 0.05, 5, 6), PALE, { at: [0, 2.5, 0] }).add(cyl(0.3, 0.36, 0.14, 10), INK, { at: [0, 0.07, 0] });
+  for (const s of [0, Math.PI]) { const f = new THREE.ShapeGeometry(shape); if (s) { const ix = f.index.array; for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]]; f.computeVertexNormals(); } f.translate(0, 0, s ? -0.012 : 0.012); kit.add(f, dark, { glow: 0.1 }); } return kit.done();
+}
+function blimp() {
+  const kit = new Kit(), skin = hex(P.accent).lerp(BLACK, 0.35), fin = INK.clone().lerp(hex(P.accent), 0.25);
+  kit.add(new THREE.SphereGeometry(1, 40, 24), skin, { scale: [8.4, 2.5, 2.5], glow: 0.35, paint: (c, p, n) => (Math.abs(n.y) > 0.82 ? c.copy(PALE).lerp(BLACK, 0.25) : c) });
+  for (const a of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) kit.add(slab([[-8.6, 0.5], [-8.2, 3], [-6.6, 2.6], [-5.6, 1]], 0.16, 0.04), fin, { rot: [a, 0, 0] });
+  kit.add(box(3, 0.8, 1, 0.3), INK, { at: [0.8, -2.75, 0] }).add(box(2.4, 0.28, 1.06, 0.05), HOT, { at: [0.9, -2.65, 0], glow: 1.6 }); for (const x of [-6, -2, 2, 6]) kit.add(ball(0.13, 8, 6), HOT, { at: [x, -2.5 * Math.sqrt(1 - (x / 8.4) ** 2), 0], glow: 3 }); return kit.done();
 }
 const SHIRTS = [P.red, P.yellow, P.green, P.cyan, P.magenta, P.orange, P.foreground, P.blue].map(c => hex(c).lerp(BLACK, 0.15));
 const WORDS = [['BRAAP', P.accent], ['OMARCHY', P.green], ['LABZERO', P.magenta], ['FULL SEND', P.orange]];
 function words(text, back, front, w = 512, h = 128, check = false) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = back; g.fillRect(0, 0, w, h);
   if (check) { g.fillStyle = front; for (let i = 0; i < w / 16; i++) for (let j = 0; j < 8; j++) if ((i + j) % 2 && (j < 2 || j > 5)) g.fillRect(i * 16, j * h / 8, 16, h / 8); } else { g.fillStyle = front; g.globalAlpha = 0.25; for (let i = -2; i < 12; i++) { g.beginPath(); g.moveTo(i * 60, h); g.lineTo(i * 60 + 70, 0); g.lineTo(i * 60 + 90, 0); g.lineTo(i * 60 + 20, h); g.fill(); } g.globalAlpha = 1; }
-  let size = h * 0.72; do { g.font = `italic 900 ${size}px ui-sans-serif, system-ui, sans-serif`; size -= 2; } while (g.measureText(text).width > w * 0.86); g.textAlign = 'center'; g.textBaseline = 'middle'; if (check) { g.fillStyle = back; g.fillRect(w * 0.5 - g.measureText(text).width / 2 - 16, h * 0.16, g.measureText(text).width + 32, h * 0.68); } g.fillStyle = front; g.fillText(text, w / 2, h * 0.54);
+  let size = h * 0.72; do { g.font = `italic 900 ${size}px ui-sans-serif, system-ui, sans-serif`; size -= 2; } while (g.measureText(text).width > w * 0.86); g.textAlign = 'center'; g.textBaseline = 'middle'; if (check) { g.fillStyle = back; g.fillRect(w * 0.5 - g.measureText(text).width / 2 - 16, h * 0.16, g.measureText(text).width + 32, h * 0.68); } if (text === 'OMARCHY') stamp(g, text, w / 2, h / 2, w * 0.8, front); else { g.fillStyle = front; g.fillText(text, w / 2, h * 0.54); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
-const css = c => '#' + c.getHexString();
 const boardMaterial = i => new THREE.MeshStandardMaterial({ map: words(WORDS[i][0], css(hex(WORDS[i][1]).lerp(BLACK, 0.25)), css(PALE)), roughness: 0.6, side: THREE.DoubleSide });
 function decorate(chunk, n, x0, x1) {
-  const r = seeded(n * 991 + spec.seed * 7), put = (name, x, y, z, ry = 0, s = 1, color = null, rx = 0, rz = 0) => chunk.props.push({ name, m: place(x, y, z, rx, ry, rz, s).clone(), color, x });
+  const r = seeded(n * 991 + spec.seed * 7), put = (name, x, y, z, ry = 0, s = 1, color = null, rx = 0, rz = 0) => chunk.props.push({ name, m: place(x, y, z, rx, ry, rz, s).clone(), color, x, room: /^(butte|cone)/.test(name) ? 70 : name === 'stand' || name === 'beam' ? 34 : 9 + 8 * s });
   for (const [name, many, z0, z1, s0, s1, front] of GROWS[LK]) for (let i = many * CHUNK / 32; i > 0; i--) {
     if (r() > i) break; const x = lerp(x0, x1, r()), q = r(), z = front && r() < 0.28 ? lerp(5.5, 9, r()) : lerp(z0, z1, q * q), y = groundAt(x, z), s = lerp(s0, s1, r()) * (front && z > 0 ? 0.6 : 1); if (inGap(x, 5) || y < LIQUID + 1 && L.sea) continue;
     put(name, x, y - 0.12, z, /butte/.test(name) ? r() : r() * TAU, s);
   }
   for (let i = 0; i < L.tufts; i++) { const x = lerp(x0, x1, r()), q = r(), z = r() < 0.3 ? lerp(4, 11, r()) : lerp(-6.4, -26, q * q), y = groundAt(x, z); if (inGap(x, 3) || vn(x * 0.12, z * 0.15) < 0.25) continue; put('tuft', x, y - 0.03, z, r() * TAU, lerp(0.7, 1.5, r()) * (z > 0 ? 0.75 : 1)); }
   for (let x = Math.ceil(x0 / 9) * 9; x < x1; x += 9) if (!inGap(x, 1)) { const i = Math.round(x / 9); put('flag' + (i % 2 ? 0 : 1), x, groundAt(x, -5.5), -5.5, 0, 1); if (i % 2) put('flag' + (i % 4 === 1 ? 2 : 3), x + 4, groundAt(x + 4, 3.5), 3.5, 0, 0.85); }
-  if (r() < (LK === 'stadium' ? 1 : 0.5)) { const i = Math.floor(r() * 4), from = x0 + 4 + r() * 12; for (let j = 0; j < 4; j++) { const x = from + j * 4.1; if (inGap(x, 3)) continue; const a = groundAt(x - 2, -6.6), b = groundAt(x + 2, -6.6); if (Math.abs(a - b) > 1.6) continue; put('board' + i, x, (a + b) / 2, -6.6, 0, 1, null, 0, Math.atan2(b - a, 4)); } }
+  if (r() < (LK === 'stadium' ? 1 : 0.5)) { const i = Math.floor(r() * 4), from = x0 + 4 + r() * 12; for (let j = 0; j < 4; j++) { const x = from + j * 4.1; if (inGap(x, 3)) continue; const a = groundAt(x - 2, -6.6), b = groundAt(x + 2, -6.6); if (Math.abs(a - b) > 1.6) continue; put('board' + (j % 2 ? 1 : i), x, (a + b) / 2, -6.6, 0, 1, null, 0, Math.atan2(b - a, 4)); } }
   for (const m of track.marks) if (m.type === 'canyon' && m.x >= x0 && m.x < x1) {
     // A wooden deck laid on the last metres before the lip, following its curve, and a trestle down the cliff.
     const lip = m.x + 10, mid = (BACK + FRONT) / 2; for (let i = 0; i < 17; i++) { const x = lip - 0.3 - i * 0.56; put('plank', x, track.h(x) + 0.03, mid, 0, 1, null, 0, Math.atan(track.slope(Math.min(x, lip - 0.2)))); }
     put('trestle', lip + 0.25, track.h(lip - 0.05), mid); for (const z of [BACK, FRONT]) put('flag2', lip - 0.3, track.h(lip - 0.3), z, 0, 1.5);
   }
   for (const g of track.gates) if (g.x >= x0 && g.x < x1) { put(g.last ? 'finish' : 'arch', g.x, g.y, 0); put(g.last ? 'signEnd' : 'signFuel', g.x - 1, g.y + 5.3, -1.2); if (LK !== 'stadium' && LK !== 'moon') for (let i = 0; i < (g.last ? 90 : 44); i++) { const x = g.x + lerp(-13, g.last ? 26 : 13, r()), z = -8 - r() * 5; put('person', x, groundAt(x, z), z, r() * 0.8 - 0.4, 0.95 + r() * 0.15, SHIRTS[Math.floor(r() * 8)]); } else if (LK === 'moon') put('dome', g.x + 4, groundAt(g.x + 4, -17), -17, 0.4, 0.8); for (const [a, z] of [[-3, -6.9], [3, -6.9], [5, -7]]) put('hay', g.x + a, groundAt(g.x + a, z), z, r() * 0.3); }
-  if (LK === 'stadium') for (let x = Math.ceil(x0 / 16) * 16; x < x1; x += 16) { const y = groundAt(x, -12); put('stand', x + 8, y, -14); for (let row = 0; row < 12; row++) for (let i = 0; i < 12; i++) if (r() < 0.82) put('fan', x + 1.3 + i * 1.25 + r() * 0.3, y + row * 1.15 + 1, -14 - row * 1.75, 0, 1, SHIRTS[Math.floor(r() * 8)]); if (Math.round(x / 16) % 3 === 0) { put('tower', x, y, -12, 0, 1); put('beam', x, y + 24.5, -11.4, 0, 1, null, 0.5); } }
+  for (const g of track.gates) if (g.x >= x0 && g.x < x1) for (let i = 0; i < 6; i++) { const x = g.x - 17 + i * 6.8 + (i > 2 ? 2 : 0); put('banner' + i % 2, x, groundAt(x, -7.3), -7.3, 0, LK === 'stadium' ? 0.8 : 1); }
+  if (LK === 'stadium') for (let x = Math.ceil(x0 / 16) * 16; x < x1; x += 16) { const y = Math.max(...[0, 4, 8, 12, 16].map(a => groundAt(x + a, -12.5))); put('stand', x + 8, y, -14); for (let row = 0; row < 12; row++) for (let i = 0; i < 12; i++) if (r() < 0.82) put('fan', x + 1.3 + i * 1.25 + r() * 0.3, y + row * 1.15 + 1, -14 - row * 1.75, 0, 1, SHIRTS[Math.floor(r() * 8)]); if (Math.round(x / 16) % 3 === 0) { put('tower', x, y, -12, 0, 1); put('beam', x, y + 24.5, -11.4, 0, 1, null, 0.5); } }
   if (LK === 'volcano' && n % 7 === 3) put('cone', x0 + 30, -14, -205, n, 1);
   if (LK === 'coast') { if (n % 2) put('boat' + (n % 4 === 1 ? 0 : 1), x0 + r() * 30, LIQUID + 0.3, -95 - r() * 70, r() < 0.5 ? 0 : Math.PI, 1.2 + r()); }
 }
+const _view = new THREE.Frustum(), _ball = new THREE.Sphere(), _M2 = new THREE.Matrix4(), _look = new THREE.Vector3(), seen = { at: new THREE.Vector3(), dir: new THREE.Vector3(), fov: 0 };
+const moved = () => seen.at.distanceToSquared(camera.position) > 25 || seen.dir.dot(camera.getWorldDirection(_look)) < 0.992 || Math.abs(seen.fov - camera.fov) > 3;
 function refill() {
   for (const k in fixed) fixed[k].n = 0;
-  for (const c of chunks.values()) for (const p of c.props) fixedPool(p.name).put(p.m, p.color);
+  // Only what the camera can see, or will see within the next few metres.
+  camera.updateMatrixWorld(); _view.setFromProjectionMatrix(_M2.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); seen.at.copy(camera.position); camera.getWorldDirection(seen.dir); seen.fov = camera.fov;
+  for (const c of chunks.values()) for (const p of c.props) { _ball.center.setFromMatrixPosition(p.m); _ball.radius = p.room; if (_view.intersectsSphere(_ball)) fixedPool(p.name).put(p.m, p.color); }
   for (const k in fixed) fixed[k].end();
 }
+let refillSoon = true;
 function growWorld(x, all = false) {
   const a = Math.floor((x - 62) / CHUNK), b = Math.floor((x + 225) / CHUNK); let made = 0; track.grow((b + 2) * CHUNK);
   for (const n of [...chunks.keys()]) if (n < a || n > b) { dropChunk(n); made++; }
-  for (let n = a; n <= b && (all || made < 2); n++) if (!chunks.has(n)) { makeChunk(n); made += 2; }
-  if (made) refill();
+  if (all) building = null; for (let n = a; n <= b; n++) if (!chunks.has(n) && (all || !building)) { building = makeChunk(n); if (!all) break; while (!building.next().done); building = null; }
+  if (building && building.next().done) building = null;
+  refillSoon ||= made > 0;
 }
 
 // --- the sky, and the water or lava far below --------------------------------------------------
@@ -247,7 +272,7 @@ function buildSky() {
 }
 // Puts on the chosen track's land: colours, light, air.
 function wear(next) {
-  spec = next; LK = spec.land; WHEN = spec.when; L = LANDS[LK]; G_ = gravityOf(LK);
+  spec = next; LK = spec.land; WHEN = spec.when; L = LANDS[LK]; G_ = gravityOf(LK); building = null;
   for (const n of [...chunks.keys()]) dropChunk(n);
   const top = of(L.top), low = of(L.low), sunC = of(L.sun), day = !DARK, put = (u, c) => u.value.copy(c);
   put(skyU.uTop, day ? top.clone().lerp(WHITE, 0.55) : top); put(skyU.uLow, day ? low.clone().lerp(WHITE, 0.6) : low); put(skyU.uSun, sunC);
@@ -257,10 +282,13 @@ function wear(next) {
   liquid.visible = LK !== 'moon' && LK !== 'stadium' && LK !== 'mesa'; liquid.position.y = LIQUID;
   scene.fog.color.copy(skyU.uLow.value).lerp(skyU.uTop.value, LK === 'moon' ? 0.6 : 0.16); scene.fog.near = { moon: 200, pines: 30, mesa: 80, volcano: 60 }[LK] ?? 70; scene.fog.far = { moon: 600, pines: 205, mesa: 380, volcano: 300 }[LK] ?? 320; scene.background.copy(scene.fog.color);
   const lightC = LK === 'stadium' ? mix(P.blue, '#ffffff', 0.82) : sunC.clone().lerp(WHITE, WHEN ? 0.12 : 0.3);
-  sun.color.copy(lightC); sun.intensity = DARK ? { mesa: [3.9, 2.9], pines: [3.4, 3.0], coast: [4.2, 3.4], stadium: [3.4, 3.4], volcano: [3.0, 2.6], moon: [4.6, 3.0] }[LK][WHEN] : 2.2;
-  hemi.color.copy(top).lerp(low, 0.4).lerp(WHITE, LK === 'moon' ? 0 : 0.22); hemi.groundColor.copy(of(L.soil)).lerp(low, LK === 'volcano' ? 0.1 : 0.3); if (LK === 'volcano') hemi.color.copy(mix(P.blue, '#ffffff', 0.35)).lerp(low, 0.3); hemi.intensity = DARK ? { mesa: 1.25, pines: 1.5, coast: 1.5, stadium: 1.35, volcano: 1.5, moon: 0.45 }[LK] : 1.5;
+  sun.color.copy(lightC); sun.intensity = DARK ? { mesa: [3.9, 2.9], pines: [3.4, 3.0], coast: [4.2, 3.4], stadium: [3.4, 3.4], volcano: [3.0, 2.6], moon: [4.6, 3.0] }[LK][WHEN] : 2.9;
+  hemi.color.copy(top).lerp(low, 0.4).lerp(WHITE, LK === 'moon' ? 0 : 0.22); hemi.groundColor.copy(of(L.soil)).lerp(low, LK === 'volcano' ? 0.1 : 0.3); if (LK === 'volcano') hemi.color.copy(mix(P.blue, '#ffffff', 0.35)).lerp(low, 0.3); hemi.intensity = DARK ? { mesa: 1.25, pines: 1.5, coast: 1.5, stadium: 1.35, volcano: 1.5, moon: 0.45 }[LK] : 2.1;
   fill.color.copy(LK === 'volcano' ? mix(P.orange, '#ffffff', 0.25) : mix(P.blue, '#ffffff', 0.6)); fill.intensity = DARK ? { mesa: 1.0, pines: 0.95, coast: 1.0, stadium: 1.6, volcano: 1.25, moon: 0.8 }[LK] : 0.5;
   shared.uRim.value.copy(sunC).multiplyScalar(DARK ? (LK === 'stadium' ? 0.35 : 0.5) : 0);
+  // Everything this land can show is made ready now, behind the title, not in the middle of a ride.
+  for (const name of [...GROWS[LK].map(g => g[0]), 'tuft', 'person', 'hay', 'arch', 'finish', 'signFuel', 'signEnd', 'plank', 'trestle', 'flag0', 'flag1', 'flag2', 'flag3', 'banner0', 'banner1', 'board0', 'board1', 'board2', 'board3', ...(LK === 'stadium' ? ['stand', 'fan', 'tower', 'beam'] : LK === 'coast' ? ['boat0', 'boat1'] : LK === 'volcano' ? ['cone'] : LK === 'moon' ? ['dome'] : [])]) fixedPool(name);
+  renderer.compile(scene, camera);
   const m = motes.material.uniforms, k = L.motes; motes.visible = k >= 0; if (k === 1) { put(m.uA, HOT); put(m.uB, PALE); put(m.uC, hex(P.green)); m.uGo.value.set(-0.6, 0.12, 0.3); m.uBig.value = 0.07; m.uShine.value = 1.3; } else if (k === 2) { put(m.uA, hex(P.orange)); put(m.uB, hex(P.red)); put(m.uC, HOT); m.uGo.value.set(-1.5, 2.6, 0.4); m.uBig.value = 0.085; m.uShine.value = 2.4; } else if (k === 3) { put(m.uA, hex(P.accent)); put(m.uB, hex(P.magenta)); put(m.uC, HOT); m.uGo.value.set(-0.5, -1.6, 0.2); m.uBig.value = 0.12; m.uShine.value = 1.1; } else { put(m.uA, PALE); put(m.uB, L.strata); put(m.uC, HOT); m.uGo.value.set(-2.2, 0.1, 0.4); m.uBig.value = 0.045; m.uShine.value = 0.9; }
 }
 
@@ -360,20 +388,30 @@ const NAMES = ['RED', 'CYAN', 'PINK'], GRID = [[5, -2.1, 0.8], [2.6, -3.9, 0.87]
 let S = null, me = null, rider = null, rivals = [], banner = 0, told = {}, overAt = 0, slow = 1, slowTo = 1, pick_ = clamp(saved.get('track', 0), 0, TRACKS.length), fxWait = 0, fade = 0;
 let bests = saved.get('bests', {});
 const SURPRISE = () => ({ name: 'SURPRISE ME', land: Object.keys(LANDS)[Math.floor(random() * 6)], seed: Math.floor(random() * 1e6), gates: 0, mix: 'ttddbbccrwhs33oug', hard: 0.15, when: random() < 0.5 ? 0 : 1 });
-const medal = (s, t) => (!s.gates || !t ? 0 : t <= s.gold * 1.06 ? 3 : t <= s.gold * 1.2 ? 2 : 1);
+const medal = (s, t) => (!s.gates || !t ? 0 : t <= s.gold ? 3 : t <= s.gold * 1.08 ? 2 : 1);
 const MEDALS = ['', 'BRONZE', 'SILVER', 'GOLD'], clock = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 formatScore = v => (spec.gates ? clock(v) : `${Math.floor(v).toLocaleString()} m`);
 
 function build() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.035; Object.assign(sun.shadow.camera, { left: -34, right: 44, top: 30, bottom: -26, near: 1, far: 140 }); scene.add(sun.target);
   fill = new THREE.DirectionalLight('#ffffff', 1); fill.position.set(-0.45, 0.5, 1); scene.add(fill); scene.traverse(o => { if (o.isHemisphereLight) hemi = o; });
-  soft = modelMaterial({ side: THREE.FrontSide }); crisp = modelMaterial({ flatShading: true }); const shiny = modelMaterial({ roughness: 0.42, metalness: 0.12, envMapIntensity: 0.6 });
+  soft = modelMaterial({ side: THREE.FrontSide }); crisp = modelMaterial({ flatShading: true }); const gloss = tags => modelMaterial({ roughness: 0.42, metalness: 0.12, envMapIntensity: 0.6 }, tags), shiny = gloss();
+  // Who pays for the racing: every sticker on bike and rider. The numbers are metres on the part itself.
+  const stuck = {
+    body: gloss(sheet([-1.2, -0.45, 2.5, 1.2], null, [['OMARCHY', 0.25, 0.285, 0.36, INK, -0.3], ['LABZERO', -0.64, 0.225, 0.19, INK, -0.52]], 2048)),
+    arm: gloss(sheet([-0.15, -0.8, 0.3, 0.9], null, [['OMARCHY', 0.0, -0.33, 0.34, PALE, Math.PI / 2]], 256)),
+    fork: gloss(sheet([-0.15, -1, 0.3, 1.1], null, [['OMARCHY', 0.02, -0.7, 0.26, INK, Math.PI / 2]], 256)),
+    torso: gloss(sheet([-0.3, -0.75, 0.6, 0.85], [-0.3, -0.75, 0.6, 0.85], [['ICON', -0.005, -0.2, 0.1, INK], ['OMARCHY', 0, -0.445, 0.24, INK, 0, 'back']], 1024)),
+    head: gloss(sheet([-0.3, -0.25, 0.7, 0.55], [-0.3, -0.25, 0.6, 0.55], [['ICON', -0.085, -0.03, 0.07, INK], ['OMARCHY', 0, -0.035, 0.2, INK, 0, 'back']], 1024)),
+    upper: gloss(sheet([-0.15, -0.35, 0.3, 0.45], null, [['ICON', 0, -0.09, 0.07, INK]], 256)), thigh: gloss(sheet([-0.15, -0.5, 0.3, 0.55], null, [['OMARCHY', 0.01, -0.2, 0.2, INK, -Math.PI / 2]], 256)),
+  };
   buildGround(); buildSky(); buildEffects();
   MODELS.finish = () => MODELS.arch(INK); const arch0 = MODELS.arch; MODELS.arch = c => arch0(typeof c === 'number' ? hex(P.accent).lerp(BLACK, 0.1) : c); MODELS.person = () => personModel();
   for (const [name, text, back, front, check] of [['signFuel', 'FUEL', css(INK), css(HOT), false], ['signEnd', 'FINISH', css(INK), css(PALE), true]]) fixed[name] = new Pool(new THREE.PlaneGeometry(6.4, 1.6).rotateY(-Math.PI / 2), 6, new THREE.MeshBasicMaterial({ map: words(text, back, front, 512, 128, check), side: THREE.DoubleSide, fog: false }));
   fixed.beam = new Pool(new THREE.CylinderGeometry(1.8, 9, 26, 24, 1, true).translate(0, -13, 0), 12, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uC: { value: mix(P.blue, '#ffffff', 0.6) } }, vertexShader: 'varying vec2 vUv; varying vec3 vN, vV; void main(){ vUv = uv; vec4 p = viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); vV = -p.xyz; vN = mat3(viewMatrix) * mat3(instanceMatrix) * normal; gl_Position = projectionMatrix * p; }', fragmentShader: `varying vec2 vUv; varying vec3 vN, vV; uniform vec3 uC; void main(){ float edge = abs(dot(normalize(vN), normalize(vV))); gl_FragColor = vec4(uC, pow(edge, 2.2) * pow(vUv.y, 1.6) * ${DARK ? '0.2' : '0.08'}); }` })); fixed.beam.mesh.renderOrder = 6;
-  const b = bikeParts(), r = riderParts(); for (const [k, n] of [['body', 4], ['wheel', 8], ['fork', 4], ['arm', 4]]) live[k] = new Pool(b[k], n, shiny, { tint: true, shadow: true }); for (const [k, n] of [['torso', 4], ['head', 4], ['upper', 8], ['fore', 8], ['thigh', 8], ['shin', 8]]) live[k] = new Pool(r[k], n, shiny, { tint: true, shadow: true });
-  for (let i = 0; i < 3; i++) live['balloon' + i] = new Pool(MODELS.balloon(i), 3, soft);
+  const b = bikeParts(), r = riderParts(); for (const [k, n] of [['body', 4], ['wheel', 8], ['fork', 4], ['arm', 4]]) live[k] = new Pool(b[k], n, stuck[k] ?? shiny, { tint: true, shadow: true }); for (const [k, n] of [['torso', 4], ['head', 4], ['upper', 8], ['fore', 8], ['thigh', 8], ['shin', 8]]) live[k] = new Pool(r[k], n, stuck[k] ?? shiny, { tint: true, shadow: true });
+  for (let i = 0; i < 3; i++) live['balloon' + i] = new Pool(MODELS.balloon(i), 3, modelMaterial({}, sheet([-3.2, 0, 6.4, 9.4], null, [[i === 1 ? 'OMARCHY' : 'ICON', 0, 6.2, i === 1 ? 4.6 : 2.5, INK]], 512)));
+  live.blimp = new Pool(blimp(), 1, modelMaterial({}, sheet([-9, -4, 18, 8], null, [['OMARCHY', 0.4, 0.1, 10.5, PALE]], 1024)));
   buildComposer(); dots(); choose(0, true);
 }
 
@@ -382,18 +420,19 @@ function dots() { $('dots').innerHTML = [...TRACKS, null].map((t, i) => `<i data
 function choose(step, quiet = false) {
   const n = TRACKS.length + 1; pick_ = (pick_ + step + n) % n; saved.set('track', pick_); wear(TRACKS[pick_] ?? SURPRISE()); begin(); fade = 1;
   const id = TRACKS[pick_] ? spec.name : 'SURPRISE', t = bests[id] ?? null, m = medal(spec, t); best = t; BEST_IS = spec.gates ? 'lower' : 'higher'; $('best').textContent = best === null ? '—' : formatScore(best);
-  $('trackname').textContent = TRACKS[pick_] ? spec.name : 'SURPRISE ME'; $('trackinfo').textContent = TRACKS[pick_] ? `${LANDNAMES[LK]} · ${['easy', 'easy', 'fair', 'hard', 'very hard'][Math.min(4, Math.floor(spec.hard * 5.5))]} · gold ${clock(spec.gold * 1.06)}${t ? ` · your best ${clock(t)}` : ''}` : `A new track every ride. How far can you get?${t ? ` · your best ${formatScore(t)}` : ''}`;
+  $('trackname').textContent = TRACKS[pick_] ? spec.name : 'SURPRISE ME'; $('trackinfo').textContent = TRACKS[pick_] ? `${LANDNAMES[LK]} · ${['easy', 'easy', 'fair', 'hard', 'very hard'][Math.min(4, Math.floor(spec.hard * 5.5))]} · gold ${clock(spec.gold)}${t ? ` · your best ${clock(t)}` : ''}` : `A new track every ride. How far can you get?${t ? ` · your best ${formatScore(t)}` : ''}`;
   $('trackmedal').textContent = m ? '● ' + MEDALS[m] : ''; $('trackmedal').dataset.m = m;
   [...$('dots').children].forEach((d, i) => { const s = TRACKS[i]; d.className = i === pick_ ? 'on' : ''; d.dataset.m = s ? medal(s, bests[s.name]) : 0; });
   if (!quiet) play('tick1');
 }
 function screenInput(code) {
   if (state === 'won' && overAt < 0.7 || state === 'over' && overAt < 0.7) return code !== 'Escape';
-  if (ACTIONS.left.includes(code)) { choose(-1); show('title'); return true; } if (ACTIONS.right.includes(code)) { choose(1); show('title'); return true; }
+  if (ACTIONS.left.includes(code)) { choose(state === 'won' ? 0 : -1); show('title'); return true; } if (ACTIONS.right.includes(code)) { choose(1); show('title'); return true; }
   return false;
 }
 function reset() { if (state === 'won' && TRACKS[pick_]) choose(1, true); else if (!TRACKS[pick_]) wear(SURPRISE()); begin(); document.activeElement?.blur?.(); }
 function begin() {
+  building = null;
   for (const n of [...chunks.keys()]) dropChunk(n);
   track = new Track(seeded(spec.seed), spec); track.grow(330); me = makeBike(0, track); rider = new Rider(hex(P.accent), 0); rider.sit(me, 1); slow = slowTo = 1;
   rivals = GRID.map(([x, z, top], i) => ({ b: makeBike(x, track), rider: new Rider(TEAM[i], z), mind: { react: 0.08 + 0.04 * i, trick: 0.3, rnd: seeded(spec.seed + i) }, top, name: NAMES[i], ahead: true, down: 0 }));
@@ -453,7 +492,7 @@ function update(step) {
 function stop(won) {
   const id = TRACKS[pick_] ? spec.name : 'SURPRISE', before = bests[id] ?? null, nth = ['', '1ST', '2ND', '3RD', '4TH'][S.place]; overAt = 0; slowTo = slow = 1;
   const tricks = S.flips ? ` · ${S.flips} flip${S.flips > 1 ? 's' : ''}` : '', m = medal(spec, score);
-  if (won) { shared.uCheer.value = 2.4; endRound(true, { title: `${nth} PLACE`, detail: `${clock(S.time)} · ${MEDALS[m]}${m < 3 ? ` (${MEDALS[m + 1]} is ${clock(spec.gold * (m === 2 ? 1.06 : 1.2))})` : ''}${tricks}` }); for (let i = 0; i < 200; i++) spark(2, me.x + fxr(-2, 22), me.y + fxr(3, 9), fxr(-8, 4), fxr(-3, 12), fxr(-1, 8), fxr(-3, 3), SHIRTS[i % 8], fxr(1.2, 3), fxr(0.1, 0.24)); }
+  if (won) { shared.uCheer.value = 2.4; endRound(true, { title: `${nth} PLACE`, detail: `${clock(S.time)} · ${MEDALS[m]}${m < 3 ? ` (${MEDALS[m + 1]} is ${clock(spec.gold * (m === 2 ? 1 : 1.08))})` : ''}${tricks}` }); for (let i = 0; i < 200; i++) spark(2, me.x + fxr(-2, 22), me.y + fxr(3, 9), fxr(-8, 4), fxr(-3, 12), fxr(-1, 8), fxr(-3, 3), SHIRTS[i % 8], fxr(1.2, 3), fxr(0.1, 0.24)); }
   else { endRound(false, { title: 'OUT OF FUEL', detail: `${(me.x / 1000).toFixed(2)} km · ${S.gate} gate${S.gate === 1 ? '' : 's'}${tricks}` }); }
   if (won || !spec.gates) if (before === null || (spec.gates ? score < before : score > before)) { bests[id] = score; saved.set('bests', bests); }
   play(won ? 'win' : 'lose');
@@ -467,7 +506,7 @@ let fov = 40;
 function aimCamera(dt) {
   const t = shared.uTime.value, b = S.down > 0 ? rider.j.hip : me, floorY = Math.max(track.land(me.x), me.y - 7), up = clamp((me.y - track.h(me.x) - 1) / 9, 0, 1), fast = clamp((me.vx - 14) / 22, 0, 1), title = state === 'title' || (state === 'help' && _helpFrom === 'title'), end = state === 'won' || state === 'over';
   eye.high = damp(eye.high, up, up > eye.high ? 3 : 1.4, dt); eye.look = damp(eye.look, fast, 1.2, dt); const k = eye.high;
-  if (title) { _at.set(b.x - 3.4 + Math.sin(t * 0.13) * 3.5, b.y + 1.1 + Math.sin(t * 0.19) * 0.6, 8.4); _to.set(b.x + 3.4, b.y + 1.35, -1.5); }
+  if (title) { _at.set(b.x - 3.4 + Math.sin(t * 0.13) * 3.5, b.y + 1.9 + Math.sin(t * 0.19) * 0.5, 9); _to.set(b.x + 3.2, b.y - 0.35, -1.5); }
   else if (end) { const a = overAt * 0.22 - 0.5; _at.set(b.x + Math.sin(a) * 8, b.y + 1.9, Math.cos(a) * 8.4); _to.set(b.x + 0.8, b.y + 0.9, 0); }
   else { _at.set(b.x - 4.2 - k * 1.5 - eye.look * 1.2, lerp(b.y, floorY, 0.25) + 3.1 + k * 1.4, 12.4 + k * 5.5 + eye.look * 2.4); _to.set(b.x + 5.4 + eye.look * 1.6, lerp(b.y, floorY, 0.16) + 1.25 - k * 1.2, -2.6); }
   const low = groundAt(_at.x, _at.z) + 1.1; if (_at.y < low) _at.y = low;
@@ -481,19 +520,20 @@ let _demo = 0, _stick = 0;
 function draw(real) {
   const dt = state === 'paused' ? 0 : real; watchSpeed(); const title = state === 'title' || (state === 'help' && _helpFrom === 'title'), end = state === 'won' || state === 'over';
   // The stick also picks a track.
-  const flick = Math.abs(pad.x) > 0.6 ? Math.sign(pad.x) : 0; if ((title || end && overAt > 0.7) && state !== 'help' && flick && flick !== _stick) { choose(flick); show('title'); } _stick = flick;
+  const flick = Math.abs(pad.x) > 0.6 ? Math.sign(pad.x) : 0; if ((title || end && overAt > 0.7) && state !== 'help' && flick && flick !== _stick) { choose(state === 'won' && flick < 0 ? 0 : flick); show('title'); } _stick = flick;
   if (title || state === 'won') { _demo = Math.min(_demo + dt, 0.1); while (_demo > STEP) { tick(STEP, true); _demo -= STEP; } if (me.x > track.end - 120) { if (title) begin(); else if (me.x > track.end - 60) me.vx = damp(me.vx, 0, 2, dt); } }
   if (end) { overAt += dt; if (state === 'over' && S.down <= 0) { ride(me, track, { gas: 0, brake: 0.5, lean: 0 }, Math.min(dt, STEP)); } }
   const g = dt * (state === 'playing' ? slow : 1); shared.uTime.value = (shared.uTime.value + g) % 3600; fxTime += g; sparks.material.uniforms.uTime.value = fxTime; shared.uCheer.value = damp(shared.uCheer.value, 0.35, 0.7, dt);
   if (banner > 0 && (banner -= dt) <= 0) $('banner').classList.remove('show'); document.body.dataset.state = state; fade = Math.max(0, fade - real * 2.6); $('fade').style.opacity = fade;
 
   growWorld(me.x); if (S.down > 0) rider.tumble(g); else if (dt) rider.sit(me, g); for (const r of rivals) if (r.down > 0) r.rider.tumble(g); else if (dt) r.rider.sit(r.b, g);
-  if (dt) marks(g); aimCamera(dt || 0.0001);
+  if (dt) marks(g); aimCamera(dt || 0.0001); if (refillSoon || moved()) { refillSoon = false; refill(); }
   sky.position.copy(camera.position); skyU.uShift.value = camera.position.x; liquid.position.x = Math.round(camera.position.x / 10) * 10 + 120; liquid.position.z = L.sea ? -150 : -90; motes.material.uniforms.uEye.value.copy(camera.position);
   const d = skyU.uSunDir.value, sx = Math.round(me.x * 2) / 2 + 8, sy = Math.round(track.land(me.x)); sun.target.position.set(sx, sy, -3); if (LK === 'stadium') sun.position.set(sx + 12, sy + 48, 12); else sun.position.set(sx + (d.x - 0.05) * 46, sy + 33, (d.z * 0.45 + 0.02) * 46);
 
   if (!(S.safe > 0 && state === 'playing' && Math.sin(S.safe * 36) > 0.35)) rider.draw(); for (const r of rivals) if (Math.abs(r.b.x - me.x) < 170) r.rider.draw();
   if (LK === 'mesa' || LK === 'pines' && WHEN === 0) for (let i = 0; i < 3; i++) { const x = camera.position.x * 0.86 + 150 + i * 58 - ((camera.position.x * 0.14 + i * 90) % 1) * 3 - ((camera.position.x * 0.14) % 174); live['balloon' + i].put(place(x + (x < camera.position.x - 30 ? 174 : 0), 24 + i * 9 + Math.sin(fxTime * 0.3 + i * 2) * 1.6 - i * 2, -105 - i * 22, 0, fxTime * 0.05 + i, 0, 1.5)); }
+  if (LK === 'stadium') live.blimp.put(place(camera.position.x + 34 + Math.sin(fxTime * 0.05) * 16, camera.position.y + 14 + Math.sin(fxTime * 0.4) * 0.5, -62, 0, 0.12, Math.sin(fxTime * 0.3) * 0.03));
   for (const k in live) live[k].end();
   if (sparkDirty) { for (const a of Object.values(sparks.geometry.attributes)) a.needsUpdate = true; sparkDirty = false; }
   if (state === 'playing') hud(); drawSound(dt);
