@@ -1,0 +1,18 @@
+// node drive_test.mjs [svg]: drives every track with a robot, races the others, and checks the maps.
+import fs from 'node:fs';
+const T = new Function(fs.readFileSync(new URL('./drive.js', import.meta.url), 'utf8') + '; return { TRACKS, Circuit, makeCar, drive, think, makeRival, follow, bump, PIT, turn };')();
+let maps = '';
+T.TRACKS.forEach((spec, n) => {
+  const t0 = performance.now(), track = new T.Circuit(spec), built = performance.now() - t0, N = track.n, bad = [];
+  track.tight.forEach(([i, cut, len]) => { const before = track.tight[(i + spec.corners.length - 1) % spec.corners.length][1]; if (cut + before > len) bad.push(`corners ${i - 1}-${i} overlap by ${(cut + before - len).toFixed(0)} m`); });
+  let close = 1e9, where = 0; for (let i = 0; i < N; i += 4) for (let j = i + 40; j < N; j += 4) { const along = Math.min(j - i, N - j + i) * 2; if (along < 140) continue; const q = Math.hypot(track.x[i] - track.x[j], track.z[i] - track.z[j]); if (q < close) { close = q; where = i; } } if (close < 2 * spec.half + 2 * spec.wall + 4) bad.push(`road only ${close.toFixed(0)} m from itself at ${where * 2}`);
+  const straight = track.k.filter((k, i) => { const q = track.fromLine(i * track.step); return Math.abs(q) < 230 && Math.abs(k) > 0.0015; }).length; if (straight) bad.push(`pit straight bends in ${straight} places`);
+  const slope = Math.max(...track.y.map((y, i) => Math.abs(track.y[(i + 5) % N] - y) / (5 * track.step)));
+  const c = T.makeCar(track, -20), laps = []; let t = 0, last = 0, offs = 0, hits = 0, top = 0, low = 99, was = 0, maxSlip = 0; const dt = 1 / 120;
+  while (laps.length < 3 && t < 400) { t += dt; const o = T.drive(c, track, T.think(c, track, { skill: 0.97 }), dt); if (o.line && c.dist > 100) { laps.push(t - last); last = t; } if (o.hit) hits++; if (c.off > 0.5 && !was) offs++; was = c.off > 0.5; if (t > 20) { top = Math.max(top, c.v); low = Math.min(low, c.v); } maxSlip = Math.max(maxSlip, Math.abs(c.slip)); }
+  const lapOf = kind => { const r = T.makeRival(track, 0, kind, 1, 'x'); let t = 0, a = 0; while (r.dist < track.length * 2 && t < 400) { t += dt; T.follow(r, track, [r], dt); if (!a && r.dist > track.length) a = t; } return t - a; };
+  console.log(`${spec.name.padEnd(12)} ${(track.length / 1000).toFixed(2)} km, slope ${(slope * 100).toFixed(0)}% | robot laps ${laps.map(l => l.toFixed(1)).join(' ')} s, ${(low * 3.6).toFixed(0)}-${(top * 3.6).toFixed(0)} km/h, off ${offs}, walls ${hits}, slip ${(maxSlip * 57).toFixed(0)} | rivals ${lapOf('proto').toFixed(1)}, GT ${lapOf('gt').toFixed(1)} s | built in ${built.toFixed(0)} ms ${bad.length ? ' !! ' + bad.join('; ') : ''}`);
+  const x0 = Math.min(...track.x) - 40, z0 = Math.min(...track.z) - 40, d = list => list.map((p, i) => (i ? 'L' : 'M') + p.map(v => v.toFixed(0)).join(' ')).join('') + 'Z', on = f => track.x.map((x, i) => [x - Math.sin(track.h[i]) * f(i) - x0, track.z[i] + Math.cos(track.h[i]) * f(i) - z0]);
+  maps += `<g transform="translate(${(n % 3) * 1450 + 20} ${Math.floor(n / 3) * 1150 + 20})"><path d="${d(on(() => 0))}" fill="none" stroke="#444" stroke-width="${spec.half * 2 + 8}"/><path d="${d(on(i => track.line[i]))}" fill="none" stroke="#3d7" stroke-width="3"/>${spec.corners.map(p => `<text x="${p[0] - x0}" y="${p[1] - z0}" font-size="30" fill="#c33">${p[4].replace(/&/g, '')}</text>`).join('')}<text x="400" y="60" font-size="60">${spec.name}</text><circle cx="${track.x[0] - x0}" cy="${track.z[0] - z0}" r="14" fill="#36f"/></g>`;
+});
+if (process.argv[2]) fs.writeFileSync(process.argv[2], `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4400 2300"><rect width="4400" height="2300" fill="#fff"/>${maps}</svg>`);

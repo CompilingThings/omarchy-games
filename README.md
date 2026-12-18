@@ -8,6 +8,21 @@ git clone https://github.com/CompilingThings/omarchy-games && omarchy-games/inst
 
 Then open **Game Vibes** from the app launcher. `omarchy-games/install avalanche` installs just one.
 
+## Daily Driver
+
+![Daily Driver](docs/daily-driver.jpg)
+
+A 24-hour race in five minutes. Drive from the afternoon through sunset, night and sunrise on six tracks: a forest, a canyon, a rainy harbour,
+a city, the mountains and the northern lights. Seven prototypes to beat, slower cars to lap, fuel and tyres to look after.
+
+| | Keyboard | Controller |
+|---|---|---|
+| Gas, brake | Space, ↓ | R2, L2 / RT, LT |
+| Steer | ← → | Stick |
+| Change the camera | C | △ / Y |
+| Racing line on or off | L | □ / X |
+| Pit stop | Follow the blue arrows on the right | |
+
 ## Braap
 
 ![Braap](docs/braap.jpg)
