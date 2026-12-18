@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="56" fill="#27407f"/>
+  <circle cx="198" cy="58" r="20" fill="#ffc45c"/>
+  <path d="M0 168 92 46l44 60 26-30 94 98v26a56 56 0 0 1-56 56H56a56 56 0 0 1-56-56z" fill="#5f86d8"/>
+  <g fill="#f4f1ff">
+    <path d="M92 46l44 60-18 12-22-14-20 16-22-22z"/>
+    <circle cx="26" cy="190" r="34"/><circle cx="74" cy="200" r="38"/><circle cx="126" cy="206" r="36"/><circle cx="180" cy="202" r="38"/><circle cx="230" cy="194" r="32"/>
+    <path d="M0 200h256a56 56 0 0 1-56 56H56a56 56 0 0 1-56-56z"/>
+  </g>
+  <g transform="translate(128 176)">
+    <ellipse cy="14" rx="27" ry="36" fill="#1d2036"/><ellipse cy="22" rx="17" ry="25" fill="#f4f1ff"/>
+    <circle cy="-20" r="21" fill="#1d2036"/><circle cx="-7" cy="-22" r="4" fill="#f4f1ff"/><circle cx="7" cy="-22" r="4" fill="#f4f1ff"/>
+    <path d="M-7-14H7L0-4z" fill="#ff9d4d"/><path d="M-22-4h44v10h-44z" fill="#ef5d7c"/><path d="M14 2h12v26H14z" fill="#ef5d7c"/>
+    <path d="M-22 48h18v8h-18zM4 48h18v8H4z" fill="#ff9d4d"/>
+  </g>
+</svg>

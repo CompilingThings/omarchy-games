@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Put these games in Omarchy's Game Vibes.
+#
+#   ./install             every game
+#   ./install <game>...   only these
+#
+# Each game is copied to ~/Games/vibes/<game>. Run it again after `git pull` to update.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+(( $# )) || set -- $(ls "$root/games")
+for game in "$@"; do
+  [[ $game =~ ^[a-z0-9][a-z0-9-]*$ && -f $root/games/$game/index.html ]] || { echo "No game called '$game'. There is: $(ls "$root/games" | xargs)" >&2; exit 1; }
+  mkdir -p "$HOME/Games/vibes/$game"
+  cp "$root/games/$game/"* "$HOME/Games/vibes/$game/"
+  echo "Installed $game"
+done
+echo "Open Game Vibes from the app launcher to play."
