@@ -86,6 +86,7 @@ class Track {
 // --- the bike -----------------------------------------------------------------------
 // Tricks in the air, in the order of the buttons. reach: seconds to stretch all the way out. spin: a trick that must go all the way round.
 const TRICKS = [{ name: 'NO-HANDER', worth: 100, reach: 0.24 }, { name: 'SUPERMAN', worth: 200, reach: 0.34 }, { name: 'NAC-NAC', worth: 130, reach: 0.26 }, { name: 'HEEL CLICKER', worth: 160, reach: 0.28 }, { name: 'TAILWHIP', worth: 260, spin: 0.9 }, { name: 'CLIFFHANGER', worth: 240, reach: 0.4 }];
+let SPRING = 82, SINK = 7, RISE = 24;
 const BACK_ON = 0.22;                                                // seconds to get back on the bike after letting go
 // want: the trick whose button is held, or -1. b.ext: how far out the rider is, 0..1 (for a spin: how far round).
 function stunt(b, want, dt) {
@@ -115,7 +116,8 @@ function ride(b, track, inn, dt) {
     if (on) {
       touching++; steepest = Math.max(steepest, deep);
       const px = rx - nx * (WHEEL - Math.min(deep, 0.3)), py = ry - ny * (WHEEL - Math.min(deep, 0.3)), vx = b.vx - b.w * py, vy = b.vy + b.w * px, vn = vx * nx + vy * ny;
-      const push = Math.max(0, 82 * deep + (deep > 0.26 ? 900 * (deep - 0.26) : 0) - vn * (vn < 0 ? 12.5 : 8.5)); w.push = push;
+      // Suspension: sinks quickly and deep, comes back slowly. The stop at the very end only takes speed away, it never throws the bike up.
+      const push = Math.max(0, SPRING * deep + (deep > 0.24 ? (vn < 0 ? 900 : 40) * (deep - 0.24) : 0) - vn * (vn < 0 ? SINK + 30 * deep : RISE)); w.push = push;
       const tx = ny, ty = -nx, vt = vx * tx + vy * ty; let along = -vt * 0.035 - Math.sign(vt) * Math.min(0.25, Math.abs(vt));
       if (i === 0 && b.gas > 0.02) along += b.gas * Math.min(push * 2 + 5, (fast ? 30 : 22) * lim(1.15 - vt / top * 1.15, 0, 1));
       if (inn.brake > 0) along -= inn.brake * Math.sign(vt) * Math.min(push * 0.85, Math.abs(vt) * 8);

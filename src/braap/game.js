@@ -341,17 +341,20 @@ const POSES = [
   { neck: [0.1, 2.06], hip: [0.0, 1.45], head: [0.07, 0.23], hands: [0.06, 2.55, 0.42], feet: [0.33, 0.68, 0.2], knee: [1, 0.2, 0.45] },
 ];
 class Rider {
-  constructor(color, z) { this.color = color; this.z = z; this.j = {}; this.o = {}; for (const n of JOINTS) { this.j[n] = new THREE.Vector3(); this.o[n] = new THREE.Vector3(); } this.doll = false; this.M = new THREE.Matrix4(); this.lean = 0; this.low = 0; this.yaw = 0; this.yawTo = 0; this.front = new THREE.Vector3(1, 0, 0); this.look = this.front.clone(); this.legs = this.front.clone(); this.B = new THREE.Matrix4(); this.loose = null; }
+  constructor(color, z) { this.color = color; this.z = z; this.j = {}; this.o = {}; for (const n of JOINTS) { this.j[n] = new THREE.Vector3(); this.o[n] = new THREE.Vector3(); } this.doll = false; this.M = new THREE.Matrix4(); this.lean = 0; this.low = 0; this.yaw = 0; this.yawTo = 0; this.front = new THREE.Vector3(1, 0, 0); this.look = this.front.clone(); this.legs = this.front.clone(); this.B = new THREE.Matrix4(); this.loose = null; this.dip = 0; this.dv = 0; this.vy = 0; this.was = false; }
   // Sits (well, stands) on bike b.
   sit(b, dt) {
-    this.doll = false; this.loose = null; this.lean = damp(this.lean, b.lean, 14, dt); const squash = (b.wheels[0].c + b.wheels[1].c) / 2; this.low = damp(this.low, clamp(squash * 2.2 + (b.boost > 0 ? 0.35 : 0) + (b.ground ? 0.15 : Math.abs(b.w) > 3 ? 0.7 : 0.05), 0, 1), 12, dt);
+    this.doll = false; this.loose = null; this.lean = damp(this.lean, b.lean, 14, dt); 
+    // The body has its own weight: when the bike stops falling it keeps going down, the legs and arms fold, then push back up.
+    const jolt = b.ground || this.was ? b.vy - this.vy : 0; this.vy = b.vy; this.was = b.ground; if (dt > 0.1 || Math.abs(jolt) > 25) this.dip = this.dv = 0; else { this.dv += jolt * 0.75; for (let i = 0, h = dt / 4; i < 4; i++) { this.dv -= (95 * this.dip + (this.dv > 0 ? 13 : 24) * this.dv) * h; this.dip = clamp(this.dip + this.dv * h, -0.08, 0.36); if (this.dip === 0.36 && this.dv > 0) this.dv = 0; } }
+    const dip = this.dip / 0.36; this.low = damp(this.low, clamp((b.boost > 0 ? 0.35 : 0) + (b.ground ? 0.15 : Math.abs(b.w) > 3 ? 0.7 : 0.05), 0, 1), 12, dt);
     // A little style in the air: the bike swings out and comes back before it lands.
     this.yaw = damp(this.yaw, !b.ground && b.air > 0.2 && b.vy > -5 && Math.abs(b.w) < 2.5 ? this.yawTo : 0, 4.2, dt); if (b.ground) this.yawTo = (hash(Math.round(b.x)) - 0.5) * 0.9;
     this.M.compose(_v.set(b.x, b.y, this.z), _q.setFromEuler(_e.set(this.yaw * 0.7, this.yaw, b.a, 'YXZ')), _s.set(1, 1, 1)); _e.order = 'XYZ';
     const back = Math.max(0, -this.lean), fwd = Math.max(0, this.lean), low = this.low, j = this.j, L3 = (n, x, y, z) => j[n].set(x, y, z);
-    let nx = 0.16 - 0.34 * back + 0.24 * fwd + low * 0.1, ny = 1.1 - 0.12 * back - 0.06 * fwd - low * 0.2; const hx = -0.26 - 0.3 * back + 0.2 * fwd - low * 0.1, hy = 0.56 - 0.1 * back + 0.06 * fwd - low * 0.13;
+    let nx = 0.16 - 0.34 * back + 0.24 * fwd + low * 0.1 + dip * 0.1, ny = 1.1 - 0.12 * back - 0.06 * fwd - low * 0.2 - dip * 0.3; const hx = -0.26 - 0.3 * back + 0.2 * fwd - low * 0.1 - dip * 0.12, hy = 0.56 - 0.1 * back + 0.06 * fwd - low * 0.13 - dip * 0.17;
     const reach = Math.hypot(0.42 - nx, 0.7 - ny); if (reach > 0.5) { nx += (0.42 - nx) * (1 - 0.5 / reach); ny += (0.7 - ny) * (1 - 0.5 / reach); }
-    let l = Math.hypot(nx - hx, ny - hy), px = nx - (nx - hx) / l * 0.62, py = ny - (ny - hy) / l * 0.62, headX = 0.13 - 0.04 * back, headY = 0.2;
+    let l = Math.hypot(nx - hx, ny - hy), px = nx - (nx - hx) / l * 0.62, py = ny - (ny - hy) / l * 0.62, headX = 0.13 - 0.04 * back + dip * 0.04, headY = 0.2 - dip * 0.05;
     // A trick pulls everything from the riding pose towards its own.
     const P = b.trick >= 0 ? POSES[b.trick] : null, round = P?.whip ? smoothstep(b.ext, 0, 1) : 0, e = !P ? 0 : P.whip ? Math.min(1, Math.sin(b.ext * Math.PI) * 1.7) : smoothstep(b.ext, 0, 1), wave = Math.sin(shared.uTime.value * 7) * 0.035 * e, to = (v, t) => (t === undefined ? v : lerp(v, t, e));
     if (P) { nx = to(nx, P.neck[0]); ny = to(ny, P.neck[1]); px = to(px, P.hip[0]); py = to(py, P.hip[1] + wave * 0.4); l = Math.hypot(nx - px, ny - py); px = nx - (nx - px) / l * 0.62; py = ny - (ny - py) / l * 0.62; if (P.head) { headX = to(headX, P.head[0]); headY = to(headY, P.head[1]); } }
@@ -498,7 +501,7 @@ let grownTo = 0; function growNeed(x) { track.grow(x + 330); }
 function safeSpot(x) { for (const g of track.gaps) if (x > g.a - 44 && x < g.b + 2) x = x > g.a ? g.b + 3 : g.a - 46; for (let i = 0; i < 60 && Math.abs(track.slope(x)) > 0.3; i++) x += 0.5; return x; }
 function comeBack() { const x = safeSpot(S.back || Math.max(S.put, me.x - 14) + 2), nb = makeBike(x, track); nb.vx = 11; Object.assign(me, nb, { wheelie: 0 }); rider.sit(me, 1); S.back = 0; slowTo = slow = 1; S.safe = 1.2; }
 function touchdown(l, auto) {
-  const n = Math.round(Math.abs(l.turned) / TAU), hard = clamp(l.hard / 14, 0.15, 1); thrown(me.x, me.y - 0.7, 0, 6 + hard * 22, 3 + hard * 5, me.vx * 0.45); play('land', hard); if (!auto) shake = Math.max(shake, hard * 0.28);
+  const n = Math.round(Math.abs(l.turned) / TAU), hard = clamp(l.hard / 14, 0.15, 1); thrown(me.x, me.y - 0.7, 0, 6 + hard * 22, 3 + hard * 5, me.vx * 0.45); play('land', hard); if (!auto) shake = Math.max(shake, hard * 0.14);
   const tricks = l.tricks ?? [], kinds = new Set(tricks.map(k => k.i));
   if (n || tricks.length) {
     // Worth more: holding on longer, several different tricks in one jump. Worth half: the same trick as on the last jump.
