@@ -1,12 +1,14 @@
 """Puts the game's pieces into Omarchy's game template -> games/braap/, and Game Vibes on this computer.
 `scratch` as argument also writes ~/Games/vibes/braap/scratch.html, a test copy with a robot rider."""
-import os, sys
+import base64, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from padkit import add_pad, save
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'; OUT = os.path.expanduser('~/Games/vibes/braap/')
 t = open('/usr/share/omarchy/default/agents/skills/omarchy-make-game/template.html').read()
 js = open(HERE + 'game.js').read()
 for part in ['ride', 'tags', 'kit', 'lands', 'bike', 'speed', 'sound']: assert js.count(f'// @{part}.js\n') == 1; js = js.replace(f'// @{part}.js\n', open(HERE + part + '.js').read())
+js = re.sub(r' *// BAND.*?// END BAND\n', '', js, flags=re.S); assert js.count('SONG_OGG') == 1
+js = js.replace('SONG_OGG', "'" + base64.b64encode(open(HERE + 'song.ogg', 'rb').read()).decode() + "'")   # our own song, recorded by song.py
 def sub(a, b):
     global t
     assert t.count(a) >= 1, a

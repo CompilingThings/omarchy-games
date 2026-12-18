@@ -396,17 +396,17 @@ class Rider {
 
 // @speed.js
 // @sound.js
-let snd = null, gear = 1, rpm = 0.2, revs = 0.2;
+let snd = null, gear = 1, shift = 0, rpm = 0.2, revs = 0.2;
 const play = (name, ...args) => { if (snd && !_muted && (state === 'playing' || name === 'tick1' || name === 'win' || name === 'lose')) snd[name](...args); };
 let drawnAt = 0; setInterval(() => { if (snd && performance.now() - drawnAt > 250) snd.sleep(); }, 100);
 const GEARS = [0, 8, 14, 21, 28, 60];
 function drawSound(dt) {
   drawnAt = performance.now(); if (!snd && _audio?.state === 'running') snd = makeSound(_audio); if (!snd) return;
   // The gearbox: the engine climbs, drops a little at each change, and screams when the wheel is off the ground.
-  const v = Math.max(0, me.vx), riding = S.down <= 0 && (S.fuel > 0 || state !== 'playing'); if (v > GEARS[gear] && gear < 5) gear++; else if (gear > 1 && v < GEARS[gear - 1] - 1.5) gear--;
+  const v = Math.max(0, me.vx), riding = S.down <= 0 && (S.fuel > 0 || state !== 'playing'); shift -= dt; if (v > GEARS[gear] && gear < 5) { gear++; shift = 0.09; } else if (gear > 1 && v < GEARS[gear - 1] - 1.5) gear--;
   revs = !riding ? 0 : me.ground ? 0.2 + 0.72 * clamp((v - GEARS[gear - 1] * 0.55) / (Math.min(36, GEARS[gear]) - GEARS[gear - 1] * 0.55), 0, 1) * (0.55 + 0.45 * me.gas) : lerp(0.3, 1 - 0.07 * (Math.floor(fxTime * 22) % 2), me.gas); rpm = damp(rpm, revs, revs > rpm ? 13 : 8, dt);
   let near = null; for (const r of rivals) { const d = Math.hypot(r.b.x - me.x, 4); if (r.down <= 0 && d < 34 && (!near || d < near.d)) near = { d, near: (1 - d / 34) ** 1.4, pan: side(r.b.x), rpm: 0.35 + 0.5 * clamp((r.b.vx % 8) / 8, 0, 1) + (r.b.ground ? 0 : 0.2) }; }
-  snd.tick({ on: !_muted && !document.hidden && state !== 'paused' && state !== 'help', state, land: LK, rpm, load: me.gas * (riding ? 1 : 0), v: me.speed, ground: me.ground, boost: me.boost > 0, low: state === 'playing' && S.fuel < 6 && S.fuel > 0, slow: state === 'playing' ? slow : 1, other: near, cheer: LK === 'stadium' ? 0.35 + shared.uCheer.value * 0.35 : Math.max(0, shared.uCheer.value - 0.6) * 0.5 });
+  snd.tick({ on: !_muted && !document.hidden && state !== 'paused' && state !== 'help', state, land: LK, rpm, load: me.gas * (riding ? 1 : 0) * (shift > 0 ? 0.2 : 1), v: me.speed, ground: me.ground, boost: me.boost > 0, low: state === 'playing' && S.fuel < 6 && S.fuel > 0, slow: state === 'playing' ? slow : 1, other: near, cheer: LK === 'stadium' ? 0.35 + shared.uCheer.value * 0.35 : Math.max(0, shared.uCheer.value - 0.6) * 0.5 });
 }
 
 // --- a race -------------------------------------------------------------------------------------
