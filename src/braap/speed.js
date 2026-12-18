@@ -1,12 +1,13 @@
 // --- drawing at the size this computer can keep up with ------------------------------
-let composer = null, bloom = null, quality = Math.min(1, saved.get('quality', 0.9) * 1.08), _slowFrames = { n: 0, sum: 0, last: 0, skip: 90 };
+let composer = null, bloom = null, quality = Math.min(1, saved.get('quality', 0.75) * 1.04), _slowFrames = { n: 0, sum: 0, last: 0, skip: 90 };
 function buildComposer() {
   renderer.toneMapping = THREE.NeutralToneMapping;
   if (!DARK) return;
-  composer = new THREE.EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType }));
+  // Four bytes a point in place of eight: half the traffic, and nobody sees the difference.
+  composer = new THREE.EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type }));
   composer.addPass(new THREE.RenderPass(scene, camera));
   bloom = new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.34, 0.5, 0.92);
-  const full = bloom.setSize; bloom.setSize = function (w, h) { full.call(this, w / 1.6, h / 1.6); };
+  const full = bloom.setSize; bloom.setSize = function (w, h) { full.call(this, w / 2.6, h / 2.6); };
   composer.addPass(bloom);
   composer.addPass(new THREE.OutputPass());
   composer.addPass(smoothEdges());
@@ -37,14 +38,12 @@ function smoothEdges() {
     render(r, write, read) { uniforms.tMap.value = read.texture; r.setRenderTarget(this.renderToScreen ? null : write); r.render(quadScene, eye); } };
 }
 function renderScene() { if (composer) composer.render(); else renderer.render(scene, camera); }
+// Watches the true average, the stops included: a tired graphics chip looks fast for a while and then stands still.
 function watchSpeed() {
-  const now = performance.now(), took = now - _slowFrames.last;
-  _slowFrames.last = now;
-  if (document.hidden || took > 250 || state === 'paused') return;
+  const now = performance.now(), took = now - _slowFrames.last; _slowFrames.last = now;
+  if (document.hidden || took > 900 || state === 'paused') { _slowFrames.n = _slowFrames.sum = 0; return; }
   if (_slowFrames.skip-- > 0) return;
-  _slowFrames.sum += took;
-  if (++_slowFrames.n < 50) return;
-  const mean = _slowFrames.sum / _slowFrames.n;
-  _slowFrames.n = _slowFrames.sum = 0;
-  if (mean > 18.5 && quality > 0.5) { quality = Math.max(0.5, quality * clamp(Math.sqrt(16.7 / mean), 0.7, 0.94)); if (!FIXED_SEED) saved.set('quality', quality); resized(); _slowFrames.skip = 20; }
+  _slowFrames.sum += took; if (++_slowFrames.n < 75 && _slowFrames.sum < 2000) return;
+  const mean = _slowFrames.sum / _slowFrames.n; _slowFrames.n = _slowFrames.sum = 0;
+  if (mean > 18.2 && quality > 0.5) { quality = Math.max(0.5, quality * clamp(Math.sqrt(16 / mean), 0.75, 0.95)); if (!FIXED_SEED) saved.set('quality', quality); resized(); _slowFrames.skip = 12; }
 }

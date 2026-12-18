@@ -590,95 +590,614 @@ function lumpy(radius, detail, squash, seed, rough = 0.2) {
   for (let i = 0; i < p.count; i++) { const x = p.getX(i) / radius, y = p.getY(i) / radius, z = p.getZ(i) / radius, k = 1 + rough * Math.sin(x * 3.1 + seed) * Math.cos(z * 3.4 + seed * 2) + rough * 0.6 * Math.sin(y * 6 + seed * 3 + x * 2); p.setXYZ(i, x * k * radius, y * k * squash * radius, z * k * radius); }
   g.computeVertexNormals(); return g;
 }
+// Faceted surfaces. An optional fourth coordinate sets the light on each corner.
+function facets(kit, faces, color, opt = {}, both = false) {
+  const pos = [], light = [], lookup = opt.smooth ? new Map() : null, index = [];
+  for (const face of faces) for (let i = 2; i < face.length; i++) {
+    const a = face[0], b = face[i - 1], d = face[i];
+    for (const pt of both ? [a, b, d, a, d, b] : [a, b, d]) {
+      const [x, y, z, k = 1] = pt;
+      light.push(k);
+      if (lookup) {
+        const old = lookup.get(pt);
+        if (old !== undefined) { index.push(old); continue; }
+        lookup.set(pt, pos.length / 3); index.push(pos.length / 3);
+      }
+      pos.push(x, y, z);
+    }
+  }
+  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  if (lookup) g.setIndex(index);
+  g.computeVertexNormals();
+  return kit.add(g, color, { ...opt, paint: (c, p, n, i) => {
+    c.multiplyScalar(light[i]); return opt.paint ? opt.paint(c, p, n, i) : c;
+  } });
+}
+// Join horizontal contours from the feet up, winding from +x towards +z.
+function contours(rows) {
+  const faces = [];
+  for (let j = 1; j < rows.length; j++) {
+    const lo = rows[j - 1], hi = rows[j], n = Math.max(lo.length, hi.length);
+    for (let i = 0; i < n; i++) {
+      const k = (i + 1) % n;
+      faces.push(lo.length === 1 ? [lo[0], hi[i], hi[k]] : hi.length === 1 ? [lo[i], hi[0], lo[k]] : [lo[i], hi[i], hi[k], lo[k]]);
+    }
+  }
+  return faces;
+}
+const band = (n, fn) => Array.from({ length: n }, (_, i) => fn(TAU * i / n, i));
+function spar(kit, from, to, bottom, top, color, sides = 5, opt = {}, open = true) {
+  const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), d = b.clone().sub(a);
+  const g = new THREE.CylinderGeometry(top, bottom, d.length(), sides, 1, open);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
+  return kit.add(g, color, { at: a.lerp(b, 0.5).toArray(), ...opt });
+}
 const MODELS = {
-  boulder: rock => seed => new Kit().add(lumpy(1.2, 2, 0.8, seed), rock, { at: [0, 0.5, 0], paint: shadeUp(-0.4, 1.4) }).add(lumpy(0.6, 2, 0.8, seed + 4), rock.clone().lerp(BLACK, 0.12), { at: [1.25, 0.2, 0.5], paint: shadeUp(-0.3, 0.8) }).add(lumpy(0.35, 1, 0.8, seed + 8), rock, { at: [-1.1, 0.1, 0.8] }).done(),
-  cactus(kind) {
-    const kit = new Kit(), green = mix(P.green, '#000000', 0.5), ribbed = (r, h) => { const g = new THREE.CapsuleGeometry(r, h, 6, 20), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const a = Math.atan2(p.getZ(i), p.getX(i)), k = 1 + 0.12 * Math.cos(a * 10); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } g.computeVertexNormals(); return g; };
-    const rib = (c, p, n, i) => c.lerp(WHITE, 0.14 * Math.max(0, Math.cos(Math.atan2(n.getZ(i), n.getX(i)) * 10)));
-    kit.add(ribbed(0.36, 4), green, { at: [0, 2.1, 0], paint: rib });
-    for (const [side, y, up] of kind ? [[1, 2, 1.3], [-1, 1.4, 1.7]] : [[-1, 2.2, 1]]) { kit.add(ribbed(0.24, 0.7).rotateZ(Math.PI / 2), green, { at: [side * 0.7, y, 0], paint: rib }).add(ribbed(0.25, up), green, { at: [side * 1.12, y + up / 2 + 0.15, 0], paint: rib }); kit.add(ball(0.12, 6, 5), hex(P.magenta), { at: [side * 1.12, y + up + 0.55, 0], glow: 0.3 }); }
-    for (let i = 0; i < 4; i++) kit.add(ball(0.11, 6, 5), i % 2 ? hex(P.magenta) : HOT, { at: [Math.cos(i * 1.6) * 0.2, 4.45, Math.sin(i * 1.6) * 0.2], glow: 0.3 });
+  boulder: rock => seed => {
+    const kit = new Kit(), sand = rock === LANDS.mesa.rock, moss = rock === LANDS.pines.rock;
+    const dust = sand ? LANDS.mesa.strata : moss ? LEAF : rock.clone().lerp(PALE, 0.24);
+    const stone = (...args) => {
+      const g = lumpy(...args), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) if (p.getY(i) < 0) p.setY(i, p.getY(i) * 1.28 - 0.22);
+      g.computeVertexNormals(); return g;
+    };
+    const paint = (c, p, n, i) => {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const cover = smoothstep(n.getY(i) + 0.21 * Math.sin(x * 6 + z * 5 + seed), 0.18, 0.98);
+      return c.lerp(dust, cover * (moss ? 0.85 : 0.52)).multiplyScalar(0.54 + 0.46 * smoothstep(y, -0.17, 0.81));
+    };
+    if (sand) {
+      // Two halves of a weathered block, split across the bedding.
+      const rim = [[0, -0.81], [0.59, -1], [1.04, -0.54], [1.16, 0.24], [0.86, 0.8], [0.35, 1.02], [0, 0.82], [0.055, -0.07]];
+      for (const s of [-1, 1]) {
+        const h = s < 0 ? 1.5 : 0.86 + 0.31 * hash(seed), m = s < 0 ? 1.05 : 0.93;
+        const rows = [[-0.42, 1, 0.5], [0.26, 1.04, 0.95], [0.34, 0.98, 0.7], [0.38, 1.01, 1.09],
+          [0.67, 1, 0.92], [0.71, 0.96, 0.61], [0.89, 0.88, 1.06], [1, 0.66, 1.14]].map(([t, r, f]) => {
+          const row = rim.map(([x, z], j) => {
+            const k = r * (0.88 + 0.25 * hash(j + 3 * s, seed));
+            return [s * (x * k * m + 0.025 + 0.021 * t) + 0.14 * t, h * t + 0.12 * z + 0.132 * hash(j, seed), z * k * 1.16, f * (x < 0.1 ? 0.58 : 1)];
+          });
+          return s < 0 ? row.reverse() : row;
+        });
+        rows.push([[s * 0.49 + 0.14, h + 0.055, 0, 1.1]]);
+        facets(kit, contours(rows), rock.clone().lerp(dust, 0.18), { paint });
+      }
+    } else {
+      kit.add(stone(1.22, 2, 0.83, seed, 0.126), rock, { at: [0, 0.54, 0], paint })
+        .add(stone(0.62, 1, 0.79, seed + 4, 0.15), rock, { at: [1.22, 0.21, 0.48], paint });
+    }
+    kit.add(stone(0.36, 0, 0.72, seed + 8), rock, { at: [-1.1, 0.1, 0.79], paint })
+      .add(stone(sand ? 0.48 : 0.24, 0, 0.64, seed + 5), rock, { at: [1.36, 0.13, 0.17], paint });
     return kit.done();
   },
-  butte(kind) {                                                      // the big flat-topped rocks on the horizon
-    const L = LANDS.mesa, n = 26, kit = new Kit(), prof = [[1.75, 0], [1.4, 0.16], [1.18, 0.24], [1.02, 0.3], [0.98, 0.56], [0.9, 0.6], [0.87, 0.88], [0.8, 0.94], [0.76, 1], [0, 1.01]];
-    const g = lathe(prof.map(([r, y]) => [r * 12, y * (kind ? 19 : 26)]), n), p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) { const a = Math.atan2(p.getZ(i), p.getX(i)), k = 1 + 0.16 * Math.sin(a * 3 + kind * 2) + 0.07 * Math.sin(a * 9 + kind) + 0.04 * Math.sin(a * 17); p.setXYZ(i, p.getX(i) * k * (kind ? 2 : 0.9), p.getY(i), p.getZ(i) * k); }
-    g.computeVertexNormals();
-    return kit.add(g, L.rock, { paint: (c, q, m, i) => { const y = q.getY(i); return c.lerp(L.strata, 0.55 * (0.5 + 0.5 * Math.sin(y * 1.1 + Math.sin(y * 2.7)))).lerp(BLACK, 0.2 * (1 - clamp(y / 8, 0, 1))); } }).done();
+  cactus(kind) {
+    const kit = new Kit(), green = mix(P.green, P.cyan, 0.19).lerp(INK, 0.49);
+    const stem = (path, side) => {
+      const rows = path.map(([x, y, r, tilt, f]) => r === 0 ? [[side * x, y, 0, f]] : band(20, (a, i) => {
+        const q = r * (i % 2 ? 0.83 : 1.06), dx = q * Math.cos(a);
+        return [side * x + dx * Math.cos(tilt), y - side * dx * Math.sin(tilt), q * Math.sin(a), f * (i % 2 ? 0.47 : 1.39)];
+      }));
+      facets(kit, contours(rows), green, { paint: (c, p, n, i) => c.lerp(HOT, 0.11 * smoothstep(n.getY(i), 0.25, 1)) });
+    };
+    const bloom = (x, y, z, i) => {
+      const petals = band(10, (a, j) => [x + Math.cos(a) * 0.126, y + (j % 2 ? 0.073 : 0.16), z + Math.sin(a) * 0.126, j % 2 ? 0.6 : 1.28]);
+      facets(kit, contours([[[x, y - 0.075, z, 0.48]], petals, [[x, y + 0.061, z]]]), mix(P.red, P.magenta, i % 2 ? 0.32 : 0.74), { glow: 0.38 });
+      kit.add(new THREE.OctahedronGeometry(0.069), HOT, { at: [x, y + 0.14, z], glow: 0.51 });
+    };
+    stem([[0, -0.23, 0.31, 0, 0.55], [0, 1.27, 0.376, 0, 1], [0, 3.98, 0.343, 0, 1.17],
+      [0, 4.26, 0.279, 0, 1.3], [0, 4.41, 0.158, 0, 1.36], [0, 4.46, 0, 0, 1.14]], 1);
+    for (const [s, y, h] of kind ? [[1, 2, 1.3], [-1, 1.4, 1.7]] : [[-1, 2.2, 1]]) {
+      stem([[0.22, y, 0.21, 1.58, 0.51], [0.72, y, 0.243, 1.45, 0.91], [1, y + 0.11, 0.255, 0.76, 1],
+        [1.12, y + 0.38, 0.242, 0.12, 1], [1.12, y + h + 0.14, 0.24, 0, 1.21],
+        [1.12, y + h + 0.32, 0.16, 0, 1.34], [1.12, y + h + 0.4, 0, 0, 1.1]], s);
+      bloom(s * 1.12, y + h + 0.39, 0, kind);
+    }
+    for (let i = 0; i < 3; i++) bloom(Math.cos(2.1 * i) * 0.171, 4.398, Math.sin(2.1 * i) * 0.171, i);
+    return kit.done();
+  },
+  butte(kind) {
+    const L = LANDS.mesa, kit = new Kit(), h = kind ? 19 : 26, width = kind ? 24 : 10.8;
+    const profile = [[-0.23, 1.93, 0.57], [0.13, 1.42, 0.94], [0.23, 1.27, 1.05], [0.32, 1.04, 0.8],
+      [0.38, 1, 0.67], [0.52, 0.98, 1], [0.54, 0.94, 1.18], [0.56, 0.925, 0.65], [0.59, 0.95, 1],
+      [0.68, 0.89, 1], [0.87, 0.87, 0.92], [0.92, 0.793, 0.61], [0.94, 0.823, 1.09], [0.985, 0.805, 1.25], [1, 0.74, 1.11]];
+    const rows = profile.map(([t, r, f]) => band(24, (a, i) => {
+      const k = r * (1 + 0.16 * Math.sin(a * 3 + kind * 2) + 0.26 * (hash(i, kind) - 0.5)) + 0.028 * Math.sin(4 * a + 7 * t);
+      return [Math.cos(a) * width * k, t * h + Math.sin(a * 3 + t) * (t < 0.3 ? 0.81 : 0.26), Math.sin(a) * 12 * k, f * (i % 3 ? 1.03 : 0.78)];
+    }));
+    rows.push([[0, h * 1.01, 0]]);
+    const paint = (c, p, n, i) => c.lerp(L.strata, 0.16 + 0.28 * Math.max(n.getY(i), 0) + 0.16 * Math.sin(p.getY(i) * 1.35));
+    facets(kit, contours(rows), L.rock, { paint });
+    for (let i = 0; i < 4; i++) {
+      const a = i * 0.85 + 0.23, y = h * (0.47 + hash(i, kind) * 0.36);
+      const buttress = [[0, 0.46], [0.46, 0.27], [0.93, 0.19], [1, 0.16]].map(([t, r]) =>
+        band(6, b => [(Math.cos(a) + Math.cos(b) * r) * width, y * t, (Math.sin(a) + Math.sin(b) * r) * 12, 0.65 + t * 0.44]));
+      buttress.push([[width * Math.cos(a), y, 12 * Math.sin(a)]]);
+      facets(kit, contours(buttress), L.rock, { paint });
+    }
+    return kit.done();
   },
   balloon(kind) {
-    const kit = new Kit(), g = new THREE.SphereGeometry(3, 24, 18), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), k = y < 0 ? 1 - (y / 3) ** 2 * 0.62 : 1; p.setXYZ(i, p.getX(i) * k, y < 0 ? y * 1.35 : y, p.getZ(i) * k); } g.computeVertexNormals();
-    const a = hex([P.red, P.cyan, P.magenta][kind]), b = hex([P.yellow, P.foreground, P.orange][kind]);
-    return kit.add(g, a, { at: [0, 6, 0], glow: 0.25, paint: (c, q, n, i) => (Math.floor((Math.atan2(n.getZ(i), n.getX(i)) / TAU + 0.5) * 12) % 2 ? c : c.copy(b)) }).add(box(1, 0.8, 1, 0.15), BARK, { at: [0, 0.4, 0] }).add(ball(0.3, 8, 6), HOT, { at: [0, 1.4, 0], glow: 2 }).done();
+    const kit = new Kit(), silk = [hex([P.red, P.cyan, P.magenta][kind]), hex([P.yellow, P.foreground, P.orange][kind])];
+    const profile = [[0.54, 1.94], [0.64, 2.38], [1.32, 3.15], [2.1, 4.03], [2.77, 5.17], [3, 6.32], [2.79, 7.34], [2.25, 8.1], [1.34, 8.75], [0.53, 8.97]];
+    const rows = profile.map(([r, y]) => band(36, (a, i) => {
+      const k = i % 3 ? 1 : 0.954;
+      return [Math.cos(a) * r * k, y, Math.sin(a) * r * k, k === 1 ? 1 : 0.71];
+    }));
+    rows.push([[0, 9, 0]]);
+    const panels = [[], []];
+    contours(rows).forEach((face, i) => panels[(Math.floor(i / 3) + (i < 36 ? 1 : 0)) % 2].push(face));
+    panels.forEach((faces, i) => facets(kit, faces, silk[i], { smooth: true, glow: 0.22, paint: shadeUp(1.9, 6.3, 0.52) }));
+    for (const x of [-0.41, 0.41]) for (const z of [-0.41, 0.41]) spar(kit, [x, 0.69, z], [x * 1.02, 2.08, z * 1.02], 0.039, 0.027, INK, 3);
+    return kit.add(box(1, 0.8, 1, 0.09), PLANK, { at: [0, 0.4, 0], paint: shadeUp(0, 0.6) })
+      .add(new THREE.BoxGeometry(1.06, 0.12, 1.06), BARK, { at: [0, 0.74, 0] })
+      .add(new THREE.OctahedronGeometry(0.26), HOT, { at: [0, 1.52, 0], scale: [1, 1.9, 1], glow: 2 }).done();
   },
   pine(kind) {
-    const kit = new Kit(), tiers = 6 + kind, n = 13, pineC = mix(P.green, P.cyan, kind * 0.22).lerp(BLACK, DARK ? 0.52 : 0.3); kit.add(cyl(0.12, 0.34, 3 + tiers * 0.95, 8), BARK, { at: [0, 1.4 + tiers * 0.4, 0] });
-    for (let i = 0; i < tiers; i++) {
-      const k = i / (tiers - 1), r = lerp(2.1, 0.45, k ** 0.85), h = lerp(1.9, 1.5, k), y = 1.5 + i * 0.98, g = new THREE.ConeGeometry(r, h, n * 2, 3, true), p = g.attributes.position;
-      for (let j = 0; j < p.count; j++) { const a = Math.atan2(p.getZ(j), p.getX(j)), down = 0.5 - p.getY(j) / h, tip = Math.round(a / TAU * n * 2 + 40) % 2, reach = 1 + (tip ? 0.2 : -0.22) * down + 0.12 * Math.sin(a * 3 + i * 2 + kind) * down; p.setXYZ(j, p.getX(j) * reach, p.getY(j) - (tip ? 0.42 : 0.05) * down * down, p.getZ(j) * reach); }
-      g.computeVertexNormals();
-      kit.add(g, pineC, { at: [0, y + h / 2, 0], rot: [0, i * 1.1 + kind, 0], limb: 0.05 * k, paint: (c, q, m, v) => { const out = clamp(Math.hypot(q.getX(v), q.getZ(v)) / 2.1, 0, 1); return c.lerp(HOT, 0.16 * out * out).lerp(BLACK, 0.4 * (1 - out)); } });
-      kit.add(new THREE.CircleGeometry(r * 0.85, n).rotateX(Math.PI / 2), pineC.clone().lerp(BLACK, 0.6), { at: [0, y + 0.22, 0] });
-    }
-    return kit.done();
+    const kit = new Kit(), rand = seeded(421 + kind), height = kind ? 9.02 : 8.15;
+    const counts = kind ? [7, 7, 6, 6, 5, 4, 3] : [8, 7, 7, 6, 5, 4];
+    const needles = mix(P.green, P.cyan, kind ? 0.46 : 0.21).lerp(INK, DARK ? 0.61 : 0.35);
+    const bark = BARK.clone().lerp(INK, 0.67).lerp(LEAF, 0.095);
+    spar(kit, [0, -0.45, 0], [0, 2.78, 0], 0.33, 0.16, bark, 7, { paint: (c, p, n, i) => c.multiplyScalar(0.52 + 0.51 * Math.abs(n.getX(i))) });
+    const faces = [], below = [];
+    // A dark underside on each bough keeps the canopy solid when seen from below.
+    counts.forEach((count, j) => {
+      const k = j / (counts.length - 1), y = 1.48 + (height - 3.08) * k;
+      for (let i = 0; i < count; i++) {
+        const a = TAU * (i + rand() * 0.42) / count + j * 2.35, u = Math.cos(a), v = Math.sin(a);
+        const r = lerp(kind ? 2.14 : 2.32, 0.59, k ** 1.18) * (0.83 + 0.35 * rand());
+        const h = y + 0.54 * (rand() - 0.5), w = r * (0.29 + 0.18 * rand() + k * 0.12);
+        const pt = (t, dy, s, f) => [u * r * t - v * w * s, h + dy, v * r * t + u * w * s, f * (0.89 + k * 0.3)];
+        const ridge = pt(0.44, 0.84 - 0.18 * k, 0, 0.92);
+        const edge = [pt(-0.1, 1.32, 0, 0.45), pt(0.4, 0.26, -1, 0.58), pt(0.82, -0.32 * rand(), -0.94, 1.38),
+          pt(0.64, 0.18, -0.39, 0.85), pt(1.05, -0.1 - 0.43 * rand(), -0.02, 1.63),
+          pt(0.61, 0.22, 0.4, 0.9), pt(0.82, -0.35 * rand(), 0.97, 1.39)];
+        for (let m = 0; m < edge.length; m++) faces.push([ridge, edge[(m + 1) % edge.length], edge[m]]);
+        below.push(edge);
+      }
+    });
+    const crown = band(10, (a, i) => [Math.cos(a) * (i % 2 ? 0.41 : 0.18), height - (i % 2 ? 1.54 : 1.12), Math.sin(a) * (i % 2 ? 0.41 : 0.18), i % 2 ? 1.4 : 0.68]);
+    facets(kit, below, needles.clone().multiplyScalar(0.64), { smooth: true, limb: 0.026 });
+    facets(kit, contours([[[0, height - 1.31, 0]], crown, [[0.06, height, 0, 1.85]]]), needles, { limb: 0.026 });
+    return facets(kit, faces, needles, { smooth: true, limb: 0.026, paint: (c, p, n, i) => c.lerp(HOT, 0.08 * smoothstep(Math.hypot(p.getX(i), p.getZ(i)), 0.6, 2.3)).multiplyScalar(n.getY(i) < 0 ? 0.74 : 1) }).done();
   },
   birch() {
-    const kit = new Kit().add(cyl(0.1, 0.2, 6, 9), PALE.clone().lerp(INK, 0.12), { at: [0, 3, 0], paint: (c, p, n, i) => (Math.sin(p.getY(i) * 9 + n.getX(i) * 4) > 0.8 ? c.lerp(INK, 0.8) : c) });
-    for (let i = 0; i < 9; i++) kit.add(lumpy(0.95 - i * 0.04, 2, 0.75, i, 0.28), mix(P.yellow, P.green, 0.45 + 0.1 * (i % 3)).lerp(BLACK, 0.28), { at: [Math.cos(i * 2.4) * 1.0, 4.2 + i * 0.33, Math.sin(i * 2.4) * 1.0], limb: 0.12, paint: shadeUp(3.8, 7, 0.5) });
-    return kit.done();
-  },
-  fern() { const kit = new Kit(), g = mix(P.green, P.yellow, 0.18).lerp(BLACK, 0.35); for (let i = 0; i < 8; i++) { const a = i / 8 * TAU, f = new THREE.PlaneGeometry(0.24, 1.2, 2, 5), p = f.attributes.position; for (let j = 0; j < p.count; j++) { const t = p.getY(j) / 1.2 + 0.5; p.setXYZ(j, p.getX(j) * (1.3 - t), Math.sin(t * 2.4) * 0.6, t * 1.1); } f.computeVertexNormals(); kit.add(f, g, { rot: [0, a, 0], limb: 0.15 }); kit.add(f.clone().scale(1, 1, 1).rotateY(0), g, { rot: [0, a, 0], scale: [-1, 1, 1], limb: 0.15 }); } return kit.done(); },
-  log() { const kit = new Kit().add(cyl(0.42, 0.48, 5, 14).rotateZ(Math.PI / 2), BARK, { at: [0, 0.4, 0], paint: (c, p, n, i) => c.lerp(LEAF, smoothstep(n.getY(i), 0.3, 0.9) * 0.7) }); for (const s of [-1, 1]) kit.add(new THREE.CircleGeometry(0.43, 14).rotateY(s * Math.PI / 2), mix(P.orange, '#ffffff', 0.2), { at: [s * 2.52, 0.4, 0] }); return kit.done(); },
-  palm(kind) {
-    const kit = new Kit(), high = 6.5 + kind * 1.6, lean = 1.5 - kind * 2.6, curve = new THREE.CatmullRomCurve3([0, 0.35, 0.7, 1].map(t => new THREE.Vector3(lean * t * t, high * t, 0)));
-    kit.add(new THREE.TubeGeometry(curve, 16, 0.2, 9), mix(P.orange, P.yellow, 0.5).lerp(hex(P.muted), 0.35).lerp(BLACK, 0.38), { paint: (c, p, n, i) => c.lerp(BLACK, 0.3 * (0.5 + 0.5 * Math.sin(p.getY(i) * 9))) });
-    for (let i = 0; i < 11; i++) {
-      const a = i / 11 * TAU + kind, drop = 0.7 + 0.5 * (i % 3), leaf = new THREE.PlaneGeometry(1.05, 3.5, 4, 10), p = leaf.attributes.position;
-      for (let j = 0; j < p.count; j++) { const t = p.getY(j) / 3.5 + 0.5, w = Math.sin(Math.min(1, t * 1.15 + 0.1) * Math.PI * 0.93) * (j % 2 ? 1 : 0.82); const x = p.getX(j) * w; p.setXYZ(j, x, Math.sin(t * 1.7) * 0.9 - t * t * drop * 1.6 - Math.abs(x) * 0.5, t * 3.3); }
-      leaf.computeVertexNormals(); const c = mix(P.green, P.yellow, 0.12 + 0.12 * (i % 3)).lerp(BLACK, 0.38);
-      for (const s of [1, -1]) kit.add(leaf, c, { at: [lean, high, 0], rot: [0, a, 0], scale: [s, 1, 1], limb: 0.2, paint: (k, q, n, v) => k.lerp(BLACK, 0.35 * (1 - clamp(Math.hypot(q.getX(v) - lean, q.getZ(v)) / 2.4, 0, 1))) });
+    const kit = new Kit(), rand = seeded(135), wood = PALE.clone().lerp(STEEL, 0.22);
+    const center = y => [0.13 * Math.sin(y * 1.41), y, 0.05 * y], radius = y => 0.19 - 0.023 * y;
+    const rows = [0, 1, 2, 3, 4, 5, 6.5].map(y => band(6, a => [center(y)[0] + radius(y) * Math.cos(a), y, center(y)[2] + radius(y) * Math.sin(a)]));
+    facets(kit, contours(rows), wood, { paint: (c, p, n, i) => c.multiplyScalar(0.72 + 0.28 * Math.sin(p.getY(i) * 0.68)) });
+    const marks = [];
+    for (let i = 0; i < 28; i++) {
+      const y = i % 4, j = (i + Math.floor(i / 4)) % 6, t = 0.1 + rand() * 0.78, w = 0.45 + rand() * 0.75;
+      const on = (s, dt) => {
+        const pt = (l, k) => lerp(rows[y][l][k], rows[y + 1][l][k], t + dt);
+        const a = (j + 0.5) * TAU / 6;
+        return [0.006 * Math.cos(a), 0, 0.006 * Math.sin(a)].map((d, k) => d + lerp(pt(j, k), pt((j + 1) % 6, k), s));
+      };
+      marks.push([on(0, 0), on(0, 0.04 + 0.076 * rand()), on(w, 0.036)]);
     }
-    for (let i = 0; i < 4; i++) kit.add(ball(0.19, 8, 6), BARK, { at: [lean + Math.cos(i * 1.6) * 0.26, high - 0.18, Math.sin(i * 1.6) * 0.26] });
+    facets(kit, marks, INK.clone().lerp(wood, 0.12));
+    for (let i = 0; i < 8; i++) {
+      const a = i * 2.4, y = i === 7 ? 6.64 : 3.94 + i * 0.38, r = i === 7 ? 0 : 1.1 - i * 0.1;
+      const u = Math.cos(a), v = Math.sin(a), mid = [u * r * 0.6, y - 0.71, v * r * 0.6], tip = [u * r, y, v * r];
+      if (i < 7) {
+        spar(kit, center(y - 1.94), mid, 0.09, 0.054, wood, 3);
+        spar(kit, mid, tip, 0.059, 0.025, STEEL, 3);
+      }
+      const leaf = mix(P.green, P.yellow, 0.07 + rand() * 0.21).lerp(INK, 0.12);
+      const spray = (x, h, z, size, n) => {
+        const edge = band(n, (b, j) => {
+          const d = (j % 2 ? 0.66 : 0.91) + 0.24 * rand();
+          return [x + size * d * Math.cos(a + b), h - size * (d - 0.61 + 0.31 * rand()), z + size * d * Math.sin(a + b), 0.52 + d * 0.43];
+        });
+        const rows = [[[x, h - size * 0.64, z, 0.29]], edge];
+        if (n === 8) rows.push(band(n, (b, j) => [x + size * 0.73 * Math.cos(a + b + 0.24),
+          h + size * (0.12 + 0.32 * rand()), z + size * 0.73 * Math.sin(a + b + 0.24), 0.84 + hash(i, j) * 0.35]));
+        rows.push([[x - 0.14, h + size * 0.61, z, 1.38]]);
+        return contours(rows);
+      };
+      const faces = spray(0, 0, 0, 0.97, 8);
+      for (const s of [-1, 1]) faces.push(...spray(0.48 * u - s * v * 0.47, -0.31 - rand() * 0.31, 0.48 * v + s * u * 0.47, 0.57, 5));
+      facets(kit, faces, leaf, { at: tip, smooth: true, limb: 0.039, paint: (c, p, n, j) => c.multiplyScalar(0.72 + Math.max(0, n.getY(j)) * 0.37) });
+    }
     return kit.done();
   },
-  parasol(kind) { const kit = new Kit().add(cyl(0.05, 0.05, 2.6, 6), PALE, { at: [0, 1.3, 0] }), a = TEAM[kind % 4]; kit.add(new THREE.ConeGeometry(1.5, 0.6, 16, 1, true), a, { at: [0, 2.6, 0], paint: (c, p, n, i) => (Math.floor((Math.atan2(n.getZ(i), n.getX(i)) / TAU + 1) * 8) % 2 ? c : c.copy(PALE)) }).add(new THREE.CircleGeometry(1.45, 16).rotateX(Math.PI / 2), a.clone().lerp(BLACK, 0.4), { at: [0, 2.32, 0] }); kit.add(box(0.9, 0.06, 2, 0.02), a, { at: [1.5, 0.12, 0.3], rot: [0, 0.3, 0] }).add(box(0.5, 0.1, 2.3, 0.04), HOT, { at: [-1.7, 1, -0.4], rot: [-1.4, 0.3, 0] }); return kit.done(); },
-  boat(kind) { const kit = new Kit(), hull = new THREE.Shape(); hull.moveTo(-3, 1); hull.lineTo(3.6, 1.2); hull.quadraticCurveTo(2.6, 0, 1.4, -0.3); hull.lineTo(-2.5, -0.3); hull.lineTo(-3, 1); kit.add(new THREE.ExtrudeGeometry(hull, { depth: 1.2, bevelEnabled: true, bevelSize: 0.3, bevelThickness: 0.4, bevelSegments: 2 }).translate(0, 0, -0.6), kind ? hex(P.red) : PALE).add(cyl(0.07, 0.07, 7, 6), BARK, { at: [0.2, 4.2, 0] }); const sail = (pts, c) => { for (const z of [0.04, -0.04]) { const g = new THREE.ShapeGeometry(new THREE.Shape(pts.map(q => new THREE.Vector2(...q)))); if (z < 0) g.rotateY(Math.PI).scale(-1, 1, 1).scale(1, 1, 1); kit.add(g, c, { at: [0, 0, z], scale: [1, 1, 1], glow: 0.15 }); } }; sail([[0, 1.7], [-2.7, 1.8], [0, 7.5]], PALE); sail([[0.4, 1.8], [3, 1.6], [0.4, 6.6]], kind ? HOT : hex(P.orange)); return kit.done(); },
+  fern() {
+    const kit = new Kit(), rand = seeded(35);
+    for (let i = 0; i < 8; i++) {
+      const a = i * 2.4, h = 0.44 + 0.24 * rand(), r = 0.67 + 0.46 * rand(), faces = [];
+      const pt = (t, w, f) => [w, h * Math.sin(2.41 * t) - Math.abs(w) * 0.44, r * t, f * (0.48 + t * 0.71)];
+      for (let j = 0; j < 5; j++) {
+        const t = j / 5, w = 0.18 * Math.sin((t + 0.14) * Math.PI);
+        for (const s of [-1, 1]) faces.push([pt(t, 0, 1.23), pt(t + 0.2, 0, 1.18), pt(t + 0.29, s * w * 0.87, 0.86), pt(t + 0.18, s * w, 1.1)]);
+      }
+      facets(kit, faces, mix(P.green, P.yellow, 0.07 + rand() * 0.13).lerp(INK, 0.24), { rot: [0, a, 0], limb: 0.19, glow: 0.08 }, true);
+    }
+    return kit.done();
+  },
+  log() {
+    const kit = new Kit(), rind = BARK.clone().lerp(INK, 0.26);
+    const rows = [-2.5, 0, 2.5].map(y => band(12, (a, i) => {
+      const r = 0.445 + 0.012 * y + 0.068 * (hash(i, 5) - 0.5);
+      return [Math.cos(a) * r, y, Math.sin(a) * r, 0.56 + hash(i, 6) * 0.66];
+    }));
+    const opt = { rot: [0, 0, Math.PI / 2], at: [0, 0.4, 0] };
+    facets(kit, contours(rows), rind, { ...opt, paint: (c, p, n, i) => c.lerp(LEAF, 0.79 * smoothstep(n.getY(i), 0.32, 0.93)) });
+    for (const s of [-1, 1]) {
+      const edge = rows[s === 1 ? 2 : 0], rings = [edge.map(([x, y, z]) => [x, y, z, 0.28]), edge.map(([x, y, z]) => [0.82 * x, y - 0.015 * s, 0.82 * z, 1.37]), [[0.04, 2.48 * s, 0, 0.57]]];
+      facets(kit, contours(s > 0 ? rings : rings.reverse()), PLANK.clone().lerp(PALE, 0.23), opt);
+    }
+    spar(kit, [-0.94, 0.64, 0], [-1.28, 1.02, 0.12], 0.15, 0.075, rind, 5, {}, false);
+    spar(kit, [1.05, 0.54, 0.31], [1.29, 0.76, 0.58], 0.12, 0.054, rind, 5, {}, false);
+    return kit.done();
+  },
+  palm(kind) {
+    const kit = new Kit(), high = 6.5 + kind * 1.6, lean = 1.5 - kind * 2.6, limb = 0.024;
+    const fiber = PLANK.clone().lerp(STEEL, 0.28).lerp(HOT, 0.09), rows = [];
+    for (let i = 0; i <= 16; i++) {
+      const t = (i + (i % 2 ? 0.72 : 0)) / 16, r = 0.165 + 0.115 * (1 - t) ** 3 + (i % 2 ? 0.025 : 0);
+      rows.push(band(7, a => [lean * t * t + Math.cos(a) * r, high * t - 0.07 * Math.cos(a) * t * lean, Math.sin(a) * r, i % 2 ? 1.17 : 0.61]));
+    }
+    facets(kit, contours(rows), fiber, { limb });
+    for (let i = 0; i < 11; i++) {
+      const a = i * 2.4 + kind, dry = i >= 9, steps = dry ? 4 : 6, reach = dry ? 1.28 : 3.37 - hash(i, 3) * 0.53;
+      const drop = dry ? 1.94 + hash(i) * 0.45 : 1.21 + hash(i, 5) * 1.43, faces = [];
+      const point = (t, w, f) => [w + Math.sin(t * 3) * 0.17, Math.sin(t * 2.02) * (dry ? 0.33 : 1.01) - t * t * drop - Math.abs(w) * 0.74, t * reach, f];
+      for (let j = 0; j < steps; j++) {
+        const t = j / steps, d = 1 / steps;
+        for (const s of [-1, 1]) {
+          const w = (dry ? 0.25 : 0.46) * s * Math.sin(Math.PI * (0.07 + t * 0.97));
+          const rib = point(t, 0, 0.68 + t);
+          if (j === steps - 1) faces.push([rib, point(1.05, 0, 1.28), point(t + d * 0.34, w, 0.93)]);
+          else faces.push([rib, point(t + d, 0, 1 + t * 0.4), point(t + d * 1.35, w * 0.87, 0.7), point(t + d * 0.87, w, 1.07)]);
+        }
+      }
+      const green = mix(P.green, P.yellow, 0.05 + 0.18 * hash(i, 7)).lerp(INK, 0.25);
+      facets(kit, faces, dry ? fiber.clone().lerp(HOT, 0.45) : green, { at: [lean, high, 0], rot: [0, a, 0], limb, glow: 0.09 }, true);
+    }
+    for (let i = 0; i < 3; i++) kit.add(new THREE.OctahedronGeometry(0.218), BARK, { at: [lean + Math.cos(i * 2.1) * 0.22, high - 0.18, Math.sin(i * 2.1) * 0.22], scale: [1, 1.22, 1], limb });
+    return kit.done();
+  },
+  parasol(kind) {
+    const kit = new Kit(), stripe = TEAM[kind % 4];
+    spar(kit, [0, 0, 0], [0, 2.9, 0], 0.053, 0.039, PALE, 6);
+    const panels = [[], []], rim = band(16, (a, i) => [Math.cos(a) * 1.49, i % 2 ? 2.35 : 2.29, Math.sin(a) * 1.49, i % 2 ? 1 : 0.78]);
+    const mid = band(16, a => [Math.cos(a) * 0.72, 2.74, Math.sin(a) * 0.72]);
+    const skirt = rim.map(([x, y, z], i) => [x, y - (i % 2 ? 0.19 : 0.08), z, 0.57]);
+    contours([skirt, rim, mid, [[0, 2.9, 0]]]).forEach((face, i) => panels[(i >> 1) % 2].push(face));
+    panels.forEach((faces, i) => facets(kit, faces, i ? stripe : PALE, {}, true));
+    kit.add(new THREE.BoxGeometry(0.9, 0.06, 2), stripe, { at: [1.5, 0.12, 0.3], rot: [0, 0.3, 0] });
+    kit.add(new THREE.PlaneGeometry(0.83, 0.27).rotateX(-Math.PI / 2), PALE, { at: [1.29, 0.155, -0.38], rot: [0, 0.3, 0] });
+    return kit.add(new THREE.SphereGeometry(1, 6, 4), HOT, { at: [-1.7, 1, -0.4], scale: [0.29, 1.15, 0.09], rot: [0.21, 0.3, 0.09],
+      paint: (c, p, n, i) => Math.abs(p.getY(i) - 1) > 0.69 ? c.copy(stripe) : c }).done();
+  },
+  boat(kind) {
+    const kit = new Kit(), red = hex(P.red), trim = kind ? HOT : hex(P.orange);
+    const hull = (h, w, l) => band(12, a => {
+      const x = Math.cos(a);
+      return [0.32 + x * l, h + 0.19 * x * x, w * Math.sin(a) * (1 - 0.36 * x)];
+    });
+    const rows = [hull(-0.59, 0.66, 2.52), hull(0.15, 0.84, 3.22), hull(0.8, 0.95, 3.54), hull(0.97, 0.95, 3.63), hull(1.11, 0.92, 3.65)];
+    facets(kit, contours(rows.slice(0, 3)), kind ? red : PALE, { paint: shadeUp(-0.48, 1, 0.58) });
+    facets(kit, contours(rows.slice(2, 4)), INK);
+    facets(kit, contours([rows[3], rows[4], [[0, 1.12, 0]]]), PALE);
+    kit.add(box(2.11, 0.52, 1.34, 0.13), PALE, { at: [-0.36, 1.23, 0], paint: shadeUp(1.16, 1.48) });
+    kit.add(new THREE.BoxGeometry(1.54, 0.21, 1.36), INK, { at: [-0.45, 1.29, 0] });
+    spar(kit, [0.2, 1.04, 0], [0.2, 7.7, 0], 0.086, 0.055, STEEL, 6);
+    spar(kit, [0.2, 1.72, 0], [-2.83, 1.86, 0], 0.052, 0.052, BARK);
+    spar(kit, [0.2, 7.36, 0], [3.76, 1.29, 0], 0.027, 0.027, STEEL, 3);
+    for (const s of [-1, 1]) {
+      const sail = [[], []], pt = (i, j) => {
+        const t = i / 5, q = j / 5;
+        return [0.2 + s * (0.13 + q * 2.89), 1.81 + t * (s < 0 ? 5.66 : 4.77) - 0.12 * s * q,
+          1.73 * q * (1 - t - q) + 0.46 * t * (1 - t), 0.72 + 0.39 * t];
+      };
+      for (let i = 0; i < 5; i++) for (let j = 0; j < 5 - i; j++) {
+        const face = [pt(i, j), pt(i + 1, j)];
+        if (j + i < 4) face.push(pt(i + 1, j + 1));
+        face.push(pt(i, j + 1));
+        sail[i === (s > 0 ? 1 : 2) ? 1 : 0].push(face);
+      }
+      sail.forEach((faces, j) => facets(kit, faces, j === (s > 0 ? 1 : 0) ? PALE : trim, { glow: 0.16 }, true));
+    }
+    return facets(kit, [[[0.2, 7.69, 0], [-0.87, 7.48, 0.13], [0.2, 7.23, 0]]], red, { glow: 0.42 }, true).done();
+  },
   stand() {                                                          // one 16 m piece of the grandstand
-    const kit = new Kit(), c = DARK ? mix(P.background, P.muted, 0.5) : mix(P.muted, '#ffffff', 0.3); for (let i = 0; i < 13; i++) kit.add(box(16, 1.25, 1.8, 0.04), c.clone().lerp(BLACK, (i % 2) * 0.16), { at: [0, i * 1.15 + 0.4, -i * 1.75] });
-    kit.add(box(16, 2, 0.3, 0.05), INK, { at: [0, 0.6, 1.1] }).add(box(16, 0.12, 0.34, 0.03), hex(P.accent), { at: [0, 1.66, 1.1], glow: 1.6 });
-    for (const x of [-7.6]) for (let i = 0; i < 12; i++) kit.add(box(0.9, 0.2, 1.7, 0.03), HOT.clone().lerp(BLACK, 0.5), { at: [x, i * 1.15 + 1.1, -i * 1.75] });
-    kit.add(box(16, 0.5, 9, 0.1), INK, { at: [0, 24, -18], rot: [0.12, 0, 0] }).add(box(16, 0.14, 0.2, 0.03), hex(P.accent), { at: [0, 23.5, -13.5], glow: 1.8 }); for (const x of [-7.7]) kit.add(cyl(0.22, 0.22, 11, 8), STEEL, { at: [x, 19, -21] });
+    const kit = new Kit(), concrete = STEEL.clone().lerp(INK, 0.66), strip = hex(P.accent);
+    const beam = (w, h, d, color, at, glow = 0) => kit.add(new THREE.BoxGeometry(w, h, d), color, { at, glow });
+    for (let i = 0; i < 13; i++) {
+      const y = i * 1.15 + 0.4, z = -i * 1.75;
+      kit.add(new THREE.BoxGeometry(16, 1.25, 1.8), concrete, { at: [0, y, z], paint: shadeUp(y - 0.5, y + 0.63, 0.66) });
+      beam(16, 0.12, 0.18, STEEL, [0, y + 0.55, z + 0.88]);
+      if (i < 12) {
+        beam(0.93, 0.14, 1.71, INK, [-7.53, y + 0.69, z]);
+        beam(0.88, 0.056, 0.15, HOT, [-7.53, y + 0.74, z + 0.82], 0.25);
+        beam(0.93, 0.59, 0.84, concrete, [-7.53, y + 0.98, z - 0.45]);
+        if (!(i % 3)) beam(0.09, 1.12, 0.09, STEEL, [-7, y + 1.2, z]);
+      }
+    }
+    spar(kit, [-7, 2.1, 0.42], [-7, 15.81, -20.45], 0.074, 0.074, STEEL, 5);
+    kit.add(box(16, 2, 0.3, 0.05), INK, { at: [0, 0.6, 1.1] });
+    beam(16, 0.12, 0.34, strip, [0, 1.66, 1.1], 1.3);
+    for (let x = -8; x < 8; x += 4) {
+      beam(3.92, 1.12, 0.08, concrete, [x + 2, 0.79, 1.27]);
+      beam(3.86, 0.16, 0.1, INK, [x + 2, 0.55, 1.29]);
+      for (let i = 0; i < 2; i++) kit.add(new THREE.BoxGeometry(0.24, 0.78, 0.08), strip, { at: [x + 0.42 + i * 0.42, 0.85, 1.34], rot: [0, 0, -0.51], glow: 0.35 });
+    }
+    kit.add(box(16, 0.5, 9, 0.1), INK, { at: [0, 24, -18], rot: [0.12, 0, 0] });
+    beam(16, 0.14, 0.2, strip, [0, 23.5, -13.5], 1.8);
+    beam(16, 0.17, 0.17, STEEL, [0, 21.95, -14]);
+    beam(0.42, 11, 0.42, STEEL, [-7.7, 19, -21]);
+    spar(kit, [-7.7, 17.6, -21], [-7.7, 23.2, -14], 0.17, 0.17, STEEL, 5);
+    for (let i = 0; i < 8; i++) {
+      const x = i * 2 - 8;
+      spar(kit, [x, i % 2 ? 22 : 23.3, -14], [x + 2, i % 2 ? 23.3 : 22, -14], 0.085, 0.085, STEEL, 4);
+      beam(1.47, 0.16, 0.19, PALE, [x + 1, 22.97, -13.8], 1.14);
+    }
     return kit.done();
   },
-  tower() {                                                          // floodlights
-    const kit = new Kit().add(cyl(0.22, 0.4, 25, 8), STEEL, { at: [0, 12.5, 0] }).add(box(6, 3.6, 0.5, 0.1), INK, { at: [0, 25.4, 0], rot: [0.35, 0, 0] });
-    for (let y = 0; y < 3; y++) for (let x = 0; x < 5; x++) kit.add(cyl(0.45, 0.35, 0.3, 12).rotateX(Math.PI / 2 + 0.35), mix(P.blue, '#ffffff', 0.85), { at: [(x - 2) * 1.12, 24.3 + y * 1.1, 0.75 - y * 0.35], glow: 2.6 });
+  tower() {
+    const kit = new Kit(), steel = STEEL.clone().lerp(INK, 0.29), lamp = hex(P.blue).lerp(PALE, 0.79);
+    for (const s of [-1, 1]) {
+      spar(kit, [s * 0.51, 0, 0], [s * 0.33, 25, 0], 0.135, 0.086, steel, 6);
+      spar(kit, [s * 0.36, 21.6, 0], [s * 2.61, 23.98, -0.46], 0.12, 0.095, steel);
+    }
+    for (let i = 0; i < 15; i++) {
+      const x = (i % 2 ? 1 : -1) * (0.51 - 0.011 * i);
+      spar(kit, [x, i * 1.56, 0], [-x, (i + 1) * 1.56, 0], 0.058, 0.058, STEEL, 4);
+    }
+    kit.add(box(6, 3.6, 0.42, 0.1), INK, { at: [0, 25.4, 0], rot: [0.35, 0, 0] });
+    for (let y = -1; y <= 1; y++) for (let x = -2; x <= 2; x++) {
+      const at = [x * 1.12, 25.4 + y * 1.04 - 0.09, y * 0.38 + 0.24], rot = [Math.PI / 2 + 0.35, 0, 0];
+      kit.add(lathe([[0.35, -0.12], [0.51, 0.24], [0.429, 0.24], [0.35, 0.11]], 10), STEEL, { at, rot });
+      kit.add(new THREE.CircleGeometry(0.418, 10).rotateX(-Math.PI / 2).translate(0, 0.204, 0), lamp, { at, rot, glow: 2.42,
+        paint: (c, p, n, i) => c.multiplyScalar(i % 3 ? 0.73 : 1.19) });
+    }
     return kit.done();
   },
-  tyres() { const kit = new Kit(); for (let i = 0; i < 4; i++) kit.add(ring(0.42, 0.17, 18).rotateX(Math.PI / 2), i === 3 ? hex(P.red) : i === 1 ? PALE : INK.clone().lerp(STEEL, 0.12), { at: [0.04 * Math.sin(i * 3), 0.18 + i * 0.33, 0.04 * Math.cos(i * 5)] }); return kit.done(); },
-  hay() { return new Kit().add(box(1.9, 0.95, 1, 0.12), mix(P.yellow, P.orange, 0.3).lerp(BLACK, 0.22), { at: [0, 0.46, 0], paint: (c, p, n, i) => c.lerp(BLACK, 0.22 * hash(Math.round(p.getX(i) * 9), Math.round(p.getY(i) * 9 + p.getZ(i) * 5))) }).add(box(0.07, 1, 1.05, 0.01), hex(P.red), { at: [0.5, 0.46, 0], mirror: true }).done(); },
-  spike(kind) { const kit = new Kit(), L = LANDS.volcano; for (let i = 0; i < 7; i++) { const h = 2 + hash(i, kind) * 4.5, a = i * 2.4, r = 0.35 + hash(i, kind + 5) * 0.4, g = new THREE.CylinderGeometry(r * 0.35, r * 1.15, h, 6, 7); kit.add(g, L.rock, { at: [Math.cos(a) * i * 0.28, h / 2 - 0.3, Math.sin(a) * i * 0.28], rot: [Math.sin(a) * 0.14, a, Math.cos(a) * 0.14], paint: (c, p, n, v) => c.lerp(hex(P.red), 0.65 * (1 - smoothstep(p.getY(v), -0.3, 0.9))).lerp(WHITE, 0.06 * Math.max(0, n.getY(v))) }); } return kit.done(); },
-  deadtree() { const kit = new Kit(), c = INK.clone().lerp(STEEL, 0.14), limb = (from, dir, len, r, deep) => { const to = from.clone().addScaledVector(dir, len), mid = from.clone().lerp(to, 0.5), g = new THREE.CylinderGeometry(r * 0.6, r, len, 6), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir), e = new THREE.Euler().setFromQuaternion(q); kit.add(g, c, { at: mid.toArray(), rot: [e.x, e.y, e.z] }); if (deep) for (let i = 0; i < 3; i++) { const d = dir.clone().add(new THREE.Vector3(hash(i, deep) - 0.5, 0.25, hash(i + 9, deep) - 0.5).multiplyScalar(1.7)).normalize(); limb(to, d, len * 0.68, r * 0.6, deep - 1); } }; limb(new THREE.Vector3(), new THREE.Vector3(0.08, 1, 0).normalize(), 2, 0.24, 3); return kit.done(); },
-  cone() { const n = 40, g = lathe([[46, 0], [30, 9], [19, 20], [11, 32], [7.5, 38], [6, 37], [4.5, 33]], n), p = g.attributes.position, L = LANDS.volcano; for (let i = 0; i < p.count; i++) { const a = Math.atan2(p.getZ(i), p.getX(i)), k = 1 + 0.08 * Math.sin(a * 7) + 0.05 * Math.sin(a * 15 + p.getY(i) * 0.2); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } g.computeVertexNormals(); const kit = new Kit().add(g, L.rock); for (let s = 0; s < 4; s++) { const pts = []; for (let i = 0; i < 9; i++) { const t = i / 8, y = 37.5 - t * 34, r = lerp(6.9, 37, t ** 1.55), a = 1.2 + s * 0.5 + 0.22 * Math.sin(t * 7 + s * 2); pts.push(new THREE.Vector3(Math.cos(a) * r * 1.03, y, Math.sin(a) * r * 1.03)); } kit.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 30, 0.75, 5), mix(P.orange, P.yellow, 0.3), { glow: 1.9 }); } kit.add(new THREE.CircleGeometry(6.4, 20).rotateX(-Math.PI / 2), HOT, { at: [0, 36.6, 0], glow: 2.2 }); return kit.done(); },
-  lander() { const kit = new Kit(), gold = mix(P.yellow, P.orange, 0.35); kit.add(new THREE.CylinderGeometry(1.7, 1.7, 1.3, 8), gold, { at: [0, 1.9, 0], paint: (c, p, n, i) => c.lerp(BLACK, 0.35 * hash(Math.round(p.getX(i) * 7), Math.round(p.getZ(i) * 7))) }).add(lumpy(1.25, 1, 0.95, 2, 0.1), STEEL, { at: [0, 3.5, 0] }).add(cyl(0.5, 0.5, 0.4, 12).rotateX(Math.PI / 2), INK, { at: [0, 3.5, 1.25] }).add(new THREE.ConeGeometry(0.7, 0.8, 14, 1, true), STEEL, { at: [0, 0.95, 0] }).add(cyl(0.03, 0.03, 1.4, 5), PALE, { at: [0.6, 5, 0] }).add(ball(0.12, 8, 6), hex(P.red), { at: [0.6, 5.75, 0], glow: 2 }); for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + i * Math.PI / 2; kit.add(cyl(0.07, 0.07, 2.7, 6), gold, { at: [Math.cos(a) * 2, 1.2, Math.sin(a) * 2], rot: [Math.sin(a) * -0.65, 0, Math.cos(a) * 0.65] }).add(cyl(0.42, 0.42, 0.1, 12), STEEL, { at: [Math.cos(a) * 2.75, 0.08, Math.sin(a) * 2.75] }); } return kit.done(); },
-  dome() { const kit = new Kit().add(new THREE.SphereGeometry(4, 24, 10, 0, TAU, 0, Math.PI / 2), PALE.clone().lerp(STEEL, 0.4)).add(ring(4.05, 0.16, 30).rotateX(Math.PI / 2), hex(P.accent), { at: [0, 0.25, 0], glow: 1.8 }); for (let i = 0; i < 9; i++) { const a = i / 9 * TAU; kit.add(box(0.9, 0.7, 0.2, 0.06), HOT, { at: [Math.cos(a) * 3.72, 1.6, Math.sin(a) * 3.72], rot: [0, Math.PI / 2 - a, 0], glow: 1.6 }); } return kit.add(cyl(1.1, 1.1, 5, 14).rotateZ(Math.PI / 2), STEEL, { at: [5.4, 0.9, 0] }).done(); },
-  plank() { const kit = new Kit(); for (let i = 0; i < 3; i++) kit.add(box(0.52, 0.11, 2.75, 0.03), PLANK.clone().lerp(BLACK, 0.08 + i * 0.1), { at: [0, 0, (i - 1) * 2.8], paint: (c, p, n, v) => c.lerp(BLACK, 0.18 * (0.5 + 0.5 * Math.sin(p.getX(v) * 40 + i))) }); return kit.done(); },
+  tyres() {
+    const kit = new Kit(), rubber = INK.clone().lerp(STEEL, 0.1);
+    const profile = [[0.26, -0.13], [0.49, -0.16], [0.57, -0.11], [0.581, 0.08], [0.526, 0.144], [0.32, 0.16], [0.253, 0.12], [0.26, -0.13]];
+    for (let i = 0; i < 4; i++) {
+      const at = [0.04 * Math.sin(i * 3), 0.18 + i * 0.33, 0.04 * Math.cos(i * 5)];
+      const paint = i === 3 ? hex(P.red) : i === 1 ? PALE : rubber;
+      kit.add(lathe(profile, 16), paint, { at, paint: (c, p, n, v) => {
+        const r = Math.hypot(p.getX(v) - at[0], p.getZ(v) - at[2]);
+        return c.lerp(INK, 0.76 * (1 - smoothstep(r, 0.29, 0.48))).multiplyScalar(0.48 + 0.52 * smoothstep(p.getY(v) - at[1], -0.14, 0.045));
+      } });
+      for (let j = 0; j < 16; j++) {
+        const a = (j + 0.5) * TAU / 16;
+        kit.add(new THREE.BoxGeometry(0.144, 0.173, 0.036), paint.clone().lerp(STEEL, 0.12), {
+          at: [at[0] + 0.571 * Math.sin(a), at[1], at[2] + 0.571 * Math.cos(a)], rot: [0, a, j % 2 ? 0.23 : -0.23] });
+      }
+    }
+    return kit.done();
+  },
+  hay() {
+    const kit = new Kit(), straw = mix(P.yellow, P.orange, 0.28).lerp(INK, 0.13);
+    kit.add(box(1.9, 0.95, 1, 0.12), straw, { at: [0, 0.46, 0], paint: (c, p, n, i) =>
+      c.multiplyScalar(0.47 + 0.55 * p.getY(i) + 0.24 * hash(Math.round(p.getX(i) * 9), Math.round(p.getY(i) * 9 + p.getZ(i) * 5))) });
+    kit.add(box(0.076, 0.98, 1.026, 0.023), hex(P.red), { at: [0.5, 0.46, 0], mirror: true, paint: shadeUp(0, 0.84) });
+    const flecks = [];
+    for (let i = 0; i < 68; i++) {
+      const s = i % 2 ? 1 : -1, x = hash(i, 4) * 1.5 - 0.79, y = 0.14 + hash(i, 8) * 0.63, z = s * 0.503;
+      const tri = [[x, y, z], [x + 0.057 + hash(i) * 0.13, y + hash(i, 2) * 0.118 - 0.052, z], [x, y + 0.023, z]];
+      flecks.push(s < 0 ? tri.reverse() : tri);
+    }
+    return facets(kit, flecks, straw, { paint: (c, p, n, j) => c.multiplyScalar(j % 9 < 3 ? 0.39 : 1.45) }).done();
+  },
+  spike(kind) {
+    const kit = new Kit(), rand = seeded(712 + kind), r = 0.645, basalt = LANDS.volcano.rock.clone().lerp(INK, DARK ? 0.16 : 0.72);
+    const lava = mix(P.red, P.orange, 0.54), cracks = [];
+    for (let i = 0; i < 7; i++) {
+      const a = (i + 0.5) * TAU / 6, x = i ? Math.cos(a) * 1.121 : 0, z = i ? Math.sin(a) * 1.121 : 0;
+      const h = i ? 1.76 + 3.49 * rand() : kind ? 6.08 : 5.72;
+      const point = (b, y, d, f) => [x + Math.cos(b) * d + 0.033 * y, y, z + Math.sin(b) * d, f];
+      const rows = [[-0.37, 1, 0.42], [0.27, 1, 0.65], [0.8, 0.99, 0.45], [h - 0.59, 0.985, 1],
+        [h - 0.53, 0.958, 0.64], [h - 0.49, 0.985, 1], [h - 0.089, 0.978, 1.16], [h, 0.86, 1.43]].map(([y, k, f]) =>
+        band(6, (b, j) => point(b, y + (y > 1 ? 0.13 * (hash(j, i) - 0.5) : 0), r * k, f)));
+      rows.push([point(0, h, 0, 1.31)]);
+      facets(kit, contours(rows), basalt, { paint: (c, p, n, j) => c.lerp(STEEL, 0.21 * Math.max(n.getY(j), 0)).lerp(lava, 0.42 * (1 - smoothstep(p.getY(j), -0.1, 0.87))) });
+      if (!i) continue;
+      for (let k = -1; k <= 1; k++) {
+        if (rand() < 0.23) continue;
+        const b = a + k * TAU / 6, reach = 0.33 + rand() * 1.19;
+        const fissure = (t, y) => {
+          const p = point(b, y, 0.564, 1.22 - y * 0.44);
+          p[0] -= Math.sin(b) * t; p[2] += Math.cos(b) * t;
+          return p;
+        };
+        const path = [[rand() * 0.36 - 0.18, -0.35, 0.061], [rand() * 0.46 - 0.23, 0.15, 0.042],
+          [rand() * 0.51 - 0.255, reach * 0.54, 0.025], [rand() * 0.51 - 0.255, reach * 0.78, 0.012]];
+        const edges = path.map(([x, y, w]) => [fissure(x - w, y), fissure(x + w, y)]);
+        for (let j = 1; j < edges.length; j++) cracks.push([edges[j - 1][0], ...edges[j], edges[j - 1][1]]);
+        cracks.push([edges[3][0], fissure(rand() * 0.6 - 0.3, reach), edges[3][1]]);
+        const side = path[2][0] < path[1][0] ? 1 : -1;
+        cracks.push([edges[1][0], fissure(side * 0.312, reach * 0.45 + 0.1), edges[1][1]]);
+      }
+    }
+    return facets(kit, cracks, lava, { glow: 1.84 }).done();
+  },
+  deadtree() {
+    const kit = new Kit(), rand = seeded(234), char = INK.clone().lerp(STEEL, 0.17);
+    const wood = (a, b, r, t, n = 5) => spar(kit, a, b, r, t, char, n, { paint: (c, p, normal, i) =>
+      c.lerp(BARK, 0.19 * (1 - smoothstep(p.getY(i), 0, 1.2))).lerp(STEEL, 0.15 * Math.max(0, normal.getY(i))) }, false);
+    const trunk = [[0, 0, 0], [0.14, 1.27, 0.08], [-0.12, 2.26, 0], [0.24, 3.08, -0.06], [0.13, 3.9, 0.09], [0.52, 4.75, 0.08]];
+    for (let i = 1; i < trunk.length; i++) wood(trunk[i - 1], trunk[i], 0.312 - i * 0.052, 0.273 - i * 0.049, 7);
+    for (let i = 0; i < 6; i++) {
+      const a = i * 2.4, x = Math.cos(a), z = Math.sin(a), base = trunk[1 + Math.floor(i / 2)];
+      const pt = (r, y, w) => [base[0] + x * r - z * w, base[1] + y, base[2] + z * r + x * w];
+      wood([0, 0.56, 0], [x * 0.64, -0.036, z * 0.64], 0.145, 0.055);
+      const fork = pt(0.57, 0.34 + rand() * 0.42, 0), elbow = pt(0.74, 1.01, 0.17);
+      wood(base, fork, 0.124, 0.084);
+      wood(fork, elbow, 0.086, 0.051);
+      wood(elbow, pt(0.95 + rand() * 0.26, 1.33 + rand() * 0.29, 0.06), 0.06, 0.012, 4);
+      wood(elbow, pt(0.66, 1.12 + rand() * 0.28, 0.42), 0.044, 0.013, 4);
+      const spur = pt(1.04, 0.67, -0.23);
+      wood(fork, spur, 0.065, 0.035, 4);
+      wood(spur, pt(1.3, 1.19, -0.24), 0.042, 0.009, 4);
+    }
+    return kit.done();
+  },
+  cone() {
+    const kit = new Kit(), ember = hex(P.red), ash = LANDS.volcano.rock.clone().lerp(INK, DARK ? 0.1 : 0.67);
+    const profile = [[46, 0], [36, 5], [30, 9], [24, 14], [19, 20], [15, 25], [11, 32], [9.3, 34], [7.5, 38], [6, 37], [4.5, 33]];
+    const rows = profile.map(([r, y], j) => band(56, (a, i) => {
+      const b = a + 0.089 * Math.sin(5 * a + 0.81 * j), k = r * (0.88 + 0.226 * hash(i, 1) + 0.039 * Math.cos(3 * a + j));
+      return [Math.cos(b) * k, y + (hash(i, j) - 0.5) * 1.56, Math.sin(b) * k, 0.66 + 0.58 * hash(i, 3)];
+    }));
+    const slopes = [], flows = [];
+    contours(rows).forEach((face, i) => {
+      const x = i % 56, y = Math.floor(i / 56), stream = x % 7 === 0 && y >= 1 + 5 * hash(x, 91);
+      (stream || y >= 9 ? flows : slopes).push(face);
+    });
+    facets(kit, slopes, ash, { smooth: true, paint: (c, p, n, i) => c.lerp(ember, 0.49 * smoothstep(p.getY(i), 32, 38)) });
+    facets(kit, flows, mix(P.orange, P.yellow, 0.18), { glow: 1.63, paint: shadeUp(8, 37, 0.59) });
+    return kit.add(new THREE.CircleGeometry(5.6, 24).rotateX(-Math.PI / 2), HOT, { at: [0, 35.1, 0], glow: 2.2 }).done();
+  },
+  lander() {
+    const kit = new Kit(), gold = mix(P.yellow, P.orange, 0.27), alloy = PALE.clone().lerp(STEEL, 0.34);
+    const drum = (rows, n, color, opt = {}) => facets(kit, contours(rows.map(([r, h, f]) => r === 0 ? [[0, h, 0, f]] :
+      band(n, a => [Math.cos(a) * r, h, Math.sin(a) * r, f]))), color, opt);
+    // Insulated descent stage with a recessed engine bell.
+    drum([[0, 1.25, 0.39], [1.5, 1.25, 0.6], [1.72, 1.45, 1], [1.72, 2.35, 0.86], [1.55, 2.52, 1.18], [0, 2.52, 1]], 8, gold, {
+      paint: (c, p, n, i) => c.multiplyScalar(0.67 + 0.59 * hash(i, 87)) });
+    drum([[0.71, 0.55], [0.68, 0.65], [0.34, 1.12], [0.43, 1.31]], 10, STEEL);
+    drum([[1.51, 2.51], [1.51, 2.64], [1.15, 2.65]], 8, INK);
+    drum([[1.15, 2.62], [1.32, 3.09], [1.26, 3.86], [0.87, 4.53], [0.62, 4.69], [0, 4.69]], 8, alloy, { paint: shadeUp(2.62, 3.61) });
+    const glass = mix(P.cyan, P.blue, 0.62).lerp(INK, 0.43);
+    for (let i = 0; i < 4; i++) {
+      const a = (i + 0.5) * TAU / 4, u = Math.cos(a), v = Math.sin(a);
+      const pt = (r, y, w = 0) => [r * u - w * v, y, r * v + w * u], foot = pt(2.75, 0.14);
+      spar(kit, pt(1.45, 2.32), foot, 0.111, 0.062, gold, 5);
+      for (const s of [-1, 1]) spar(kit, pt(1.25, 1.67, s * 0.83), pt(2.39, 0.74), 0.046, 0.051, STEEL, 4);
+      kit.add(cyl(0.28, 0.44, 0.16, 8), gold, { at: pt(2.75, 0.08) });
+      kit.add(new THREE.BoxGeometry(0.56, 0.66, 0.28), INK, { at: pt(1.58, 1.93), rot: [0, Math.PI / 2 - a, 0] });
+      const rot = [0, -i * Math.PI / 2, 0];
+      kit.add(box(0.95, 0.64, 0.24, 0.09), INK, { at: [Math.sin(rot[1]) * 1.24, 3.58, Math.cos(rot[1]) * 1.24], rot });
+      for (const s of [-1, 1]) kit.add(new THREE.BoxGeometry(0.345, 0.35, 0.08), glass, {
+        at: [Math.sin(rot[1]) * 1.36 + s * Math.cos(rot[1]) * 0.202, 3.62, Math.cos(rot[1]) * 1.36 - s * Math.sin(rot[1]) * 0.202],
+        rot, glow: 0.41, paint: (c, p, n, j) => c.lerp(PALE, p.getY(j) > 3.62 ? 0.35 : 0) });
+    }
+    for (const x of [-0.24, 0.24]) spar(kit, [x, 2.61, 1.64], [x, 0.55, 2.23], 0.043, 0.043, STEEL, 4);
+    for (let i = 0; i < 6; i++) spar(kit, [-0.24, 2.51 - i * 0.36, 1.67 + i * 0.103], [0.24, 2.51 - i * 0.36, 1.67 + i * 0.103], 0.033, 0.033, PALE, 4);
+    spar(kit, [0.57, 4.53, 0], [0.57, 5.75, 0], 0.046, 0.027, INK);
+    spar(kit, [-0.45, 4.54, 0], [-0.74, 5.06, 0], 0.08, 0.062, STEEL);
+    const dish = lathe([[0.08, -0.15], [0.47, 0.13], [0.49, 0.17], [0.24, 0.039], [0.043, 0.02]], 10);
+    return kit.add(dish, alloy, { at: [-0.78, 5.13, 0], rot: [0.44, 0, 0.75] })
+      .add(new THREE.OctahedronGeometry(0.12), hex(P.red), { at: [0.57, 5.75, 0], glow: 2 }).done();
+  },
+  dome() {
+    const kit = new Kit(), shell = PALE.clone().lerp(STEEL, 0.22), glass = hex(P.blue).lerp(INK, 0.76), stripe = hex(P.accent);
+    const ringAt = (h, r, f) => band(24, a => [Math.cos(a) * r, h, Math.sin(a) * r, f]);
+    const roof = [[1.98, 3.5], [2.19, 3.39], [2.73, 2.94], [3.29, 2.29], [3.68, 1.55], [3.91, 0.82]];
+    const panels = [[], []], rows = roof.map(([h, r]) => ringAt(h, r, 0.98));
+    rows.push([[0, 4, 0]]);
+    contours(rows).forEach((face, i) => panels[(i >> 1) % 2].push(face));
+    panels.forEach((faces, i) => facets(kit, faces, i ? shell : shell.clone().lerp(STEEL, 0.19), { smooth: true }));
+    for (let i = 0; i < 12; i++) {
+      const a = i * TAU / 12, at = (h, r) => [Math.cos(a) * r, h, Math.sin(a) * r];
+      const spine = roof.map(([h, r]) => new THREE.Vector3(...at(h, r)));
+      kit.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(spine), 6, 0.054, 4), STEEL);
+      kit.add(box(1.17, 0.56, 0.16, 0.073), i % 4 ? HOT : stripe, {
+        at: at(1.56, 3.74), rot: [0, Math.PI / 2 - a, 0], glow: i % 4 ? 1.03 : 0.53, paint: shadeUp(1.24, 1.87, 0.59) });
+      spar(kit, at(1.12, 3.9), at(2.02, 3.56), 0.054, 0.06, STEEL, 4);
+    }
+    facets(kit, contours([ringAt(-0.1, 4.12, 0.52), ringAt(0.96, 3.94, 1), ringAt(1.14, 3.82, 0.74)]), shell);
+    facets(kit, contours([ringAt(1.14, 3.82), ringAt(1.94, 3.69), ringAt(1.98, 3.5)]), glass);
+    kit.add(cyl(0.87, 0.98, 0.19, 16), STEEL, { at: [0, 3.92, 0] });
+    kit.add(new THREE.CylinderGeometry(4.1, 4.14, 0.17, 24, 1, true), stripe, { at: [0, 0.29, 0], glow: 1.49 });
+    const rot = [0, 0, -Math.PI / 2];
+    kit.add(cyl(1.05, 1.05, 4.2, 12), STEEL, { at: [5.7, 0.91, 0], rot, paint: shadeUp(0.04, 1.94) });
+    for (let i = 0; i < 5; i++) kit.add(new THREE.CylinderGeometry(1.124, 1.124, 0.17, 12, 1, true), shell, { at: [4.03 + i * 0.91, 0.91, 0], rot });
+    return kit.add(cyl(0.82, 0.82, 0.11, 10), INK, { at: [7.83, 0.91, 0], rot })
+      .add(new THREE.BoxGeometry(0.055, 0.24, 0.83), stripe, { at: [7.89, 1.13, 0], glow: 1.22 }).done();
+  },
+  plank() {
+    const kit = new Kit();
+    for (let i = 0; i < 3; i++) {
+      const z = (i - 1) * 2.8, color = PLANK.clone().lerp(INK, 0.08 + i * 0.1);
+      kit.add(box(0.52, 0.11, 2.75, 0.026), color, { at: [0, 0, z], paint: (c, p, n, v) =>
+        c.multiplyScalar(0.81 + 0.23 * n.getY(v) + 0.14 * Math.sin(p.getX(v) * 40 + i)) });
+      const grain = [];
+      for (let j = 0; j < 4; j++) {
+        const x = j * 0.11 - 0.18;
+        grain.push([[x, 0.057, z - 1.26], [x + 0.02, 0.057, z + 1.04], [x + 0.038, 0.057, z - 1.26]]);
+      }
+      facets(kit, grain, color.clone().lerp(INK, 0.31));
+      for (const s of [-1, 1]) kit.add(new THREE.CircleGeometry(0.047, 6).rotateX(-Math.PI / 2), INK, { at: [0, 0.06, z + s * 1.18] });
+    }
+    return kit.done();
+  },
   trestle() {
-    const kit = new Kit(), w = 4.1, wood = PLANK.clone().lerp(BLACK, 0.2), dark = PLANK.clone().lerp(BLACK, 0.45); kit.add(box(0.3, 0.34, w * 2 + 0.6, 0.04), wood, { at: [0, -0.15, 0] });
-    for (const z of [-w, 0, w]) kit.add(box(0.26, 13, 0.26, 0.03), wood, { at: [0, -6.5, z] }); for (let i = 0; i < 3; i++) { kit.add(box(0.2, 0.22, w * 2, 0.03), dark, { at: [0.12, -2.4 - i * 3.4, 0] }); for (const s of [-1, 1]) kit.add(box(0.14, 5.1, 0.2, 0.03), dark, { at: [0.16, -2.4 - i * 3.4 + 1.6, s * w / 2], rot: [s * 0.9, 0, 0] }); }
+    const kit = new Kit(), w = 4.1, wood = PLANK.clone().lerp(INK, 0.21), dark = PLANK.clone().lerp(INK, 0.47);
+    kit.add(box(0.3, 0.34, w * 2 + 0.6, 0.04), wood, { at: [0, -0.15, 0] });
+    for (const z of [-w, 0, w]) {
+      kit.add(box(0.26, 13, 0.26, 0.03), wood, { at: [0, -6.5, z], paint: shadeUp(-11, -0.45, 0.65) });
+      kit.add(new THREE.BoxGeometry(0.33, 0.41, 0.32), STEEL.clone().lerp(INK, 0.63), { at: [0, -0.52, z] });
+    }
+    for (let i = 0; i < 3; i++) {
+      const y = -3.62 - i * 3.4;
+      kit.add(box(0.2, 0.22, w * 2, 0.03), dark, { at: [0.12, y, 0] });
+      for (const s of [-1, 1]) {
+        kit.add(box(0.14, 5.24, 0.2, 0.03), wood, { at: [0.16, y + 1.7, s * w / 2], rot: [s * 0.88, 0, 0] });
+        kit.add(new THREE.BoxGeometry(0.14, 5.24, 0.2), dark, { at: [-0.17, y + 1.7, s * w / 2], rot: [-s * 0.88, 0, 0] });
+        kit.add(new THREE.BoxGeometry(0.42, 0.25, 0.31), INK, { at: [0, y, s * w] });
+      }
+    }
     return kit.done();
   },
-  flag(color) { const g = new THREE.PlaneGeometry(0.95, 0.5, 5, 1).translate(-0.5, 0, 0), kit = new Kit().add(cyl(0.03, 0.04, 1.7, 5), PALE, { at: [0, 0.8, 0] }); for (const s of [1, -1]) { const f = g.clone(); if (s < 0) { const ix = f.index.array; for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]]; f.computeVertexNormals(); } kit.add(f, color, { at: [0, 1.36, 0], limb: 0.5, glow: 0.12 }); } return kit.done(); },
+  flag(color) {
+    const kit = new Kit(), cloth = [], stripe = [];
+    spar(kit, [0, -0.05, 0], [0, 1.65, 0], 0.04, 0.03, PALE, 5, { paint: shadeUp(0, 1.3) }, false);
+    const point = (t, s) => [-0.023 - 0.95 * t, 1.36 + s * 0.246 - 0.08 * t * t + 0.046 * Math.sin(t * 5.6), 0.079 * Math.sin(t * 7.1), 1 - 0.24 * Math.sin(t * 7)];
+    for (let i = 0; i < 7; i++) for (const s of [-1, 1]) {
+      const a = i / 7, b = (i + 1) / 7;
+      (i === 1 ? stripe : cloth).push([point(a, 0), point(a, s), point(b, s), point(i === 6 ? 0.875 : b, 0)]);
+    }
+    const opt = { limb: 0.5, glow: 0.16 };
+    facets(kit, cloth, color, opt, true);
+    return facets(kit, stripe, color.clone().lerp(PALE, 0.55), opt, true).done();
+  },
   arch(color) {                                                      // the blow-up arch over a fuel gate
-    const kit = new Kit(), pts = [[6.2, -0.5], [6.4, 3.6], [4.6, 6.2], [0, 6.9], [-4.6, 6.2], [-6.4, 3.6], [-6.2, -0.5]].map(([z, y]) => new THREE.Vector3(0, y, z - 1.3)), curve = new THREE.CatmullRomCurve3(pts), tube = new THREE.TubeGeometry(curve, 44, 0.72, 12), uv = tube.attributes.uv; let at = 0;
-    kit.add(tube, color, { paint: (c, p, n, i) => (Math.floor((Math.atan2(p.getY(i) - 1, p.getZ(i) + 1.3) / Math.PI + 1) * 9) % 2 ? c : c.copy(PALE)), glow: 0.18 });
-    for (const z of [-7.4, 4.8]) kit.add(box(1.5, 0.6, 1.5, 0.15), INK, { at: [0, 0.1, z] });
-    for (let i = 0; i < 15; i++) { const q = curve.getPoint(i / 14); kit.add(ball(0.16, 8, 6), HOT, { at: [-0.75, q.y, q.z], glow: 2 }); }
+    const kit = new Kit(), pts = [[6.2, -0.5], [6.4, 3.6], [4.6, 6.2], [0, 6.9], [-4.6, 6.2], [-6.4, 3.6], [-6.2, -0.5]].map(([z, y]) => new THREE.Vector3(0, y, z - 1.3));
+    const curve = new THREE.CatmullRomCurve3(pts), tube = new THREE.TubeGeometry(curve, 56, 0.72, 14);
+    kit.add(tube, color, { glow: 0.14, paint: (c, p, n, i) => {
+      const j = Math.floor(i / (14 * 6)), seam = j % 4 === 0;
+      if (Math.floor(j / 4) % 2) c.copy(PALE);
+      return c.multiplyScalar((seam ? 0.86 : 1) * (0.49 + 0.51 * smoothstep(p.getY(i), 0, 1.8)));
+    } });
+    for (const z of [-7.4, 4.8]) {
+      kit.add(box(1.5, 0.6, 1.5, 0.13), INK, { at: [0, 0.1, z] });
+      kit.add(box(1.54, 0.11, 1.54, 0.034), color, { at: [0, 0.27, z], glow: 0.35 });
+    }
+    for (let i = 0; i < 15; i++) {
+      const q = curve.getPointAt((i + 0.5) / 15);
+      kit.add(cyl(0.196, 0.21, 0.12, 10).rotateZ(Math.PI / 2), INK, { at: [-0.716, q.y, q.z] });
+      kit.add(ball(0.156, 8, 4), HOT, { at: [-0.79, q.y, q.z], scale: [0.68, 1, 1], glow: 2 });
+    }
     return kit.done();
   },
-  person() { return new Kit().add(cyl(0.2, 0.24, 0.85, 6), WHITE, { at: [0, 0.9, 0], tint: 1 }).add(new THREE.IcosahedronGeometry(0.17, 1), mix(P.orange, '#ffffff', 0.5).lerp(BLACK, 0.15), { at: [0, 1.5, 0] }).add(cyl(0.18, 0.13, 0.5, 5), INK, { at: [0, 0.25, 0] }).add(box(0.1, 0.62, 0.1, 0.02), WHITE, { at: [0.26, 1.5, 0], rot: [0, 0, -0.3], tint: 1, mirror: true }).done(); },
-  tuft(color) { const kit = new Kit(); for (let i = 0; i < 7; i++) { const a = i * 2.4, h = 0.45 + 0.4 * hash(i, 3), r = 0.12 * Math.sqrt(i), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-0.045, 0, 0, 0.045, 0, 0, 0.02 + Math.cos(a) * 0.16, h, Math.sin(a) * 0.16], 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3)); for (const flip of [0, 1]) { const f = g.clone(); if (flip) f.setIndex([1, 0, 2]); else f.setIndex([0, 1, 2]); kit.add(f, color, { at: [Math.cos(a) * r, 0, Math.sin(a) * r], rot: [0, a, 0], limb: 0.5, paint: (c, p, n, v) => c.lerp(BLACK, 0.5 * (1 - clamp(p.getY(v) / 0.5, 0, 1))).lerp(HOT, 0.1 * clamp(p.getY(v) / 0.8, 0, 1)) }); } } return kit.done(); },
+  person() { return personModel(); },
+  tuft(color) {
+    const kit = new Kit(), faces = [];
+    for (let i = 0; i < 6; i++) {
+      const a = i * 2.4, u = Math.cos(a), v = Math.sin(a), h = 0.78 - 0.064 * i + hash(i, 4) * 0.09;
+      const pt = (t, w, f) => {
+        const r = i * 0.031 + (0.12 + 0.041 * i) * t * t;
+        return [u * r - v * w + t * t * 0.117, t * h, v * r + u * w, f];
+      };
+      const a0 = pt(0, -0.047, 0.29), b0 = pt(0, 0.047, 0.29), tip = pt(1, 0, 1.35);
+      if (i % 2) faces.push([a0, b0, tip]);
+      else {
+        const c = pt(0.61, 0.032, 1), d = pt(0.61, -0.032, 1);
+        faces.push([a0, b0, c, d], [d, c, tip]);
+      }
+    }
+    return facets(kit, faces, color, { limb: 0.24, glow: 0.12, paint: (c, p, n, i) => {
+      n.setXYZ(i, 0, 1, 0);
+      return c.lerp(HOT, 0.18 * smoothstep(p.getY(i), 0.29, 0.79));
+    } }, true).done();
+  },
 };
 // What grows where: [model, how many per 32 m, nearest z, furthest z, smallest, biggest, also in front of the track]
 const GROWS = {
@@ -690,8 +1209,52 @@ const GROWS = {
   moon: [['rock0', 5, -9, -70, 0.2, 1.4, 1], ['rock1', 2, -14, -90, 0.4, 2], ['lander', 0.09, -22, -45, 1, 1.3], ['dome', 0.12, -35, -70, 1, 1.6]],
 };
 // People: at the gates (person) and, in thousands, in the stadium (fan, so keep it light).
-const personModel = () => new Kit().add(cyl(0.19, 0.24, 0.85, 7), WHITE, { at: [0, 0.92, 0], tint: 1, limb: -0.4 }).add(new THREE.IcosahedronGeometry(0.17, 1), mix(P.orange, '#ffffff', 0.5).lerp(BLACK, 0.15), { at: [0, 1.52, 0], limb: -0.4 }).add(cyl(0.18, 0.13, 0.55, 6), INK, { at: [0, 0.27, 0], limb: -0.4 }).add(box(0.1, 0.62, 0.1, 0.02), WHITE, { at: [0.28, 1.5, 0], rot: [0, 0, -0.35], tint: 1, mirror: true, limb: -0.4 }).done();
-const fanModel = () => new Kit().add(new THREE.BoxGeometry(0.46, 0.85, 0.3), WHITE, { at: [0, 0.75, 0], tint: 1, limb: -0.5 }).add(new THREE.IcosahedronGeometry(0.2, 0), mix(P.orange, '#ffffff', 0.5).lerp(BLACK, 0.2), { at: [0, 1.38, 0], limb: -0.5 }).add(new THREE.BoxGeometry(0.1, 0.55, 0.1), WHITE, { at: [0.3, 1.35, 0], tint: 1, limb: -0.5 }).add(new THREE.BoxGeometry(0.1, 0.55, 0.1), WHITE, { at: [-0.3, 1.35, 0], tint: 1, limb: -0.5 }).done();
+const personModel = () => {
+  const kit = new Kit(), limb = -0.4, shirt = { limb, tint: 1 }, skin = hex(P.orange).lerp(PALE, 0.34).lerp(BARK, 0.29);
+  const jeans = mix(P.blue, P.muted, 0.44).lerp(INK, 0.72);
+  const oval = (y, w, d, k = 1, z = 0) => band(8, a => [w * Math.cos(a), y, z + d * Math.sin(a), k]);
+  for (const s of [-1, 1]) {
+    const knee = [s * 0.144, 0.46, 0.06], ankle = [s * 0.175, 0.07, -0.02];
+    spar(kit, [s * 0.09, 0.85, 0], knee, 0.119, 0.094, jeans, 5, { limb, paint: shadeUp(0.44, 0.67) });
+    spar(kit, knee, ankle, 0.1, 0.069, jeans, 5, { limb }, false);
+    kit.add(new THREE.BoxGeometry(0.153, 0.112, 0.275), INK, { at: [s * 0.178, 0.056, 0.035], rot: [0, s * 0.21, 0], limb,
+      paint: (c, p, n, i) => p.getY(i) < 0.04 ? c.lerp(PALE, 0.66) : c });
+    const shoulder = [s * 0.184, 1.25, 0], elbow = [s * 0.375, s > 0 ? 1.46 : 1.36, 0.09];
+    const fist = [s * (s > 0 ? 0.38 : 0.31), s > 0 ? 1.74 : 1.62, 0.175];
+    const cuff = shoulder.map((x, i) => lerp(x, elbow[i], 0.71));
+    spar(kit, shoulder, cuff, 0.105, 0.084, WHITE, 5, shirt, false);
+    spar(kit, cuff, elbow, 0.073, 0.062, skin, 4, { limb });
+    spar(kit, elbow, fist, 0.066, 0.046, skin, 4, { limb }, false);
+    kit.add(new THREE.IcosahedronGeometry(0.078, 0), skin, { at: fist, scale: [0.89, 1.14, 1], limb });
+  }
+  facets(kit, contours([oval(0.735, 0.217, 0.152, 0.49), oval(0.93, 0.185, 0.134, 0.81),
+    oval(1.24, 0.253, 0.159), oval(1.335, 0.123, 0.096, 0.76)]), WHITE, shirt);
+  spar(kit, [0, 1.3, 0], [0, 1.47, 0.01], 0.094, 0.086, skin, 5, { limb });
+  facets(kit, contours([oval(1.382, 0.083, 0.093, 0.72, 0.04), oval(1.48, 0.143, 0.145, 1, 0.018), oval(1.578, 0.136, 0.141, 0.77)]), skin, { limb });
+  facets(kit, contours([oval(1.561, 0.162, 0.164, 0.52), oval(1.645, 0.134, 0.143), [[0, 1.69, -0.01]]]), WHITE, shirt);
+  kit.add(new THREE.BoxGeometry(0.265, 0.029, 0.132), INK, { at: [0, 1.57, 0.145], limb })
+    .add(new THREE.BoxGeometry(0.234, 0.05, 0.051), INK.clone().lerp(hex(P.blue), 0.11), { at: [0, 1.508, 0.128], limb });
+  return kit.done();
+};
+const fanModel = () => {
+  const kit = new Kit(), limb = -0.5, skin = hex(P.orange).lerp(PALE, 0.36).lerp(BARK, 0.34);
+  // The stands always face the track. Only the front of the limbs shows.
+  const row = (y, w, d) => [[w, y, 0], [0, y, d], [-w, y, 0], [0, y, -d]];
+  facets(kit, contours([row(0.52, 0.188, 0.143), row(1.107, 0.283, 0.171), [[0, 1.24, 0]]]), WHITE, { limb, tint: 1, paint: shadeUp(0.5, 1.07) });
+  kit.add(new THREE.OctahedronGeometry(0.198), skin, { at: [0, 1.355, 0], scale: [0.84, 1.16, 0.89], limb,
+    paint: (c, p, n, i) => p.getY(i) > 1.4 ? c.copy(INK) : c });
+  for (const s of [-1, 1]) {
+    const x = s * 0.12;
+    facets(kit, [[[x - 0.068, 0, 0], [x + 0.068, 0, 0], [x * 0.65 + 0.09, 0.61, 0], [x * 0.65 - 0.09, 0.61, 0]]], INK, { limb });
+    const sleeve = (x, h, z, w) => [[s * x - w, h, z], [s * x, h, z + w], [s * x + w, h, z]];
+    const shoulder = sleeve(0.197, 1.03, 0, 0.105), elbow = sleeve(0.36, 1.29, 0.017, 0.075);
+    const hand = sleeve(0.335 + s * 0.053, 1.59 + s * 0.055, 0.095, 0.054);
+    const arm = (a, b) => [[a[0], a[1], b[1], b[0]], [a[1], a[2], b[2], b[1]]];
+    facets(kit, arm(shoulder, elbow), WHITE, { limb, tint: 1 });
+    facets(kit, arm(elbow, hand), skin, { limb });
+  }
+  return kit.done();
+};
 
 // --- one material for all models ------------------------------------------------------
 // aMat: own light, how far the wind (or a cheer, below 0) moves it, and how much of the copy's own colour it takes.
@@ -718,7 +1281,8 @@ function sheet(rect, back, list, wide = 1024) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return { map: { value: t }, rect: { value: new THREE.Vector4(...rect) }, back: { value: new THREE.Vector4(...(back ?? [0, 0, -1, 1])) } };
 }
 function modelMaterial(options = {}, tags = null) {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.02, ...options });
+  // Only bikes and riders shine; everything else gets plain, much faster light.
+  const material = options.roughness ? new THREE.MeshStandardMaterial({ vertexColors: true, ...options }) : new THREE.MeshLambertMaterial({ vertexColors: true, ...options });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, shared); if (tags) Object.assign(shader.uniforms, { uTags: tags.map, uTagAt: tags.rect, uTagBack: tags.back });
     shader.vertexShader = shader.vertexShader
@@ -771,15 +1335,15 @@ function bakeDetail() {
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const i = y * n + x, g = (a, b) => h[((b + n) % n) * n + (a + n) % n] + 0.35 * peb[((b + n) % n) * n + (a + n) % n]; data.set([128 + 900 * (g(x - 1, y) - g(x + 1, y)), 128 + 900 * (g(x, y - 1) - g(x, y + 1)), h[i] * 255 / 1.1, peb[i] * 255].map(v => clamp(v, 0, 255)), i * 4); }
   const t = new THREE.DataTexture(data, n, n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
 }
-const world = { uDetail: { value: null }, uRock: { value: hex('#000') }, uStrata: { value: hex('#000') }, uLiquid: { value: hex('#000') }, uGlow: { value: 0 }, uTime: shared.uTime, uWet: { value: 0 } };
+const world = { uDetail: { value: null }, uRock: { value: hex('#000') }, uStrata: { value: hex('#000') }, uLiquid: { value: hex('#000') }, uGlow: { value: 0 }, uTime: shared.uTime };
 function buildGround() {
   detail = world.uDetail.value = bakeDetail();
-  groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
+  groundMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   groundMat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, world);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float aTrack; varying float vTrack; varying vec3 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vAt = position; vTrack = aTrack;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vTrack; varying vec3 vAt; uniform sampler2D uDetail; uniform vec3 uRock, uStrata, uLiquid; uniform float uGlow, uTime, uWet; vec4 fineD, wideD; float cliff;')
+      .replace('#include <common>', '#include <common>\nvarying float vTrack; varying vec3 vAt; uniform sampler2D uDetail; uniform vec3 uRock, uStrata, uLiquid; uniform float uGlow, uTime; vec4 fineD, wideD; float cliff;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         fineD = texture2D(uDetail, vAt.xz * 0.21); wideD = texture2D(uDetail, vAt.xz * 0.037 + 0.3);
         vec3 up = normalize(cross(dFdx(vAt), dFdy(vAt))); cliff = smoothstep(0.5, 0.3, abs(up.y)) * (1.0 - vTrack * 0.6);
@@ -792,7 +1356,6 @@ function buildGround() {
       .replace('#include <normal_fragment_maps>', `
         vec2 tilt = (fineD.rg - 0.5) * mix(0.75, 0.55, vTrack) + (wideD.rg - 0.5) * 0.5; tilt.y += (texture2D(uDetail, vec2(vAt.x * 0.018, vAt.z * 0.17)).g - 0.5) * 1.15 * vTrack;
         normal = normalize(normal + mat3(viewMatrix) * vec3(tilt.x, 0.0, tilt.y) * (1.0 - cliff * 0.6));`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.56, uWet * vTrack * smoothstep(0.55, 0.3, wideD.b));')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         // Lava light on the walls above it, and in the cracks of the ground far from the track.
         float hot = uGlow * (smoothstep(-5.0, -18.0, vAt.y) * 0.75 + (1.0 - vTrack) * (1.0 - cliff) * smoothstep(0.02, 0.0, abs(wideD.b - 0.5)) * smoothstep(-9.0, -13.0, vAt.z) * 1.6 * (0.7 + 0.3 * sin(uTime + vAt.x)));
@@ -836,14 +1399,14 @@ const inGap = (x, room = 2) => track.gaps.some(g => x > g.a - room && x < g.b + 
 function model(name) {
   const kind = +(/\d+$/.exec(name)?.[0] ?? 0), base = name.replace(/\d+$/, '');
   if (base === 'rock') return MODELS.boulder(LK === 'stadium' ? LANDS.mesa.rock : L.rock)(1 + kind * 4);
-  if (base === 'banner') return bannerModel([hex(P.accent), hex(P.magenta)][kind]); if (base === 'tuft') return MODELS.tuft(L.grass); if (base === 'flag') return MODELS.flag([hex(P.accent), HOT, hex(P.red), PALE][kind]); if (base === 'fan') return fanModel();
+  if (base === 'banner') return bannerModel([hex(P.accent), hex(P.magenta)][kind]); if (base === 'footing') return new Kit().add(new THREE.BoxGeometry(16, 7, 23), INK.clone().lerp(hex(P.blue), 0.12), { at: [0, -3.45, -10.6], paint: (c, p, n, i) => (p.getY(i) < 0 ? c.lerp(BLACK, 0.5) : c) }).done(); if (base === 'tuft') return MODELS.tuft(L.grass); if (base === 'flag') return MODELS.flag([hex(P.accent), HOT, hex(P.red), PALE][kind]); if (base === 'fan') return fanModel();
   return MODELS[base](kind);
 }
 function fixedPool(name) {
   const key = (/^(rock|tuft)/.test(name) ? LK + ':' : '') + name; if (fixed[key]) return fixed[key];
   if (name.startsWith('board')) return fixed[key] = new Pool(new THREE.PlaneGeometry(4, 1).translate(0, 0.72, 0), 40, boardMaterial(+name.slice(5)));
-  const people = name === 'person' || name === 'fan', printed = { flag: () => sheet([-0.98, 1.1, 0.96, 0.52], null, [['ICON', -0.5, 1.36, 0.3, INK]], 256), banner: () => sheet([-0.1, 0.4, 1.3, 4.6], null, [['OMARCHY', 0.52, 2.55, 3.1, PALE, Math.PI / 2]], 256), boat: () => sheet([-3, 0, 6, 8], null, [['ICON', -0.9, 3, 1.1, INK]], 256) }[name.replace(/\d+$/, '')];
-  return fixed[key] = new Pool(model(name), name === 'tuft' ? 2600 : name === 'fan' ? 2600 : people ? 500 : 260, printed ? paper[name.replace(/\d+$/, '')] ??= modelMaterial({}, printed()) : /^(rock|spike)/.test(name) ? crisp : soft, { tint: people, shadow: !['tuft', 'fan', 'butte0', 'butte1', 'cone', 'stand'].includes(name) });
+  const people = name === 'person' || name === 'fan', printed = { flag: () => sheet([-0.98, 1.1, 0.96, 0.52], null, [['ICON', -0.36, 1.36, 0.24, INK]], 256), banner: () => sheet([-0.1, 0.4, 1.3, 4.6], null, [['OMARCHY', 0.52, 2.55, 3.1, PALE, Math.PI / 2]], 256), boat: () => sheet([-3, 0, 6, 8], null, [['ICON', -0.9, 3, 1.1, INK]], 256) }[name.replace(/\d+$/, '')];
+  return fixed[key] = new Pool(model(name), name === 'tuft' ? 2600 : name === 'fan' ? 2600 : people ? 500 : 260, printed ? paper[name.replace(/\d+$/, '')] ??= modelMaterial({}, printed()) : /^(rock|spike)/.test(name) ? crisp : soft, { tint: people, shadow: !['tuft', 'fan', 'butte0', 'butte1', 'cone', 'stand', 'footing'].includes(name) });
 }
 // A tall bent flag on a pole, and the airship over the stadium.
 function bannerModel(color) {
@@ -865,15 +1428,15 @@ function words(text, back, front, w = 512, h = 128, check = false) {
   let size = h * 0.72; do { g.font = `italic 900 ${size}px ui-sans-serif, system-ui, sans-serif`; size -= 2; } while (g.measureText(text).width > w * 0.86); g.textAlign = 'center'; g.textBaseline = 'middle'; if (check) { g.fillStyle = back; g.fillRect(w * 0.5 - g.measureText(text).width / 2 - 16, h * 0.16, g.measureText(text).width + 32, h * 0.68); } if (text === 'OMARCHY') stamp(g, text, w / 2, h / 2, w * 0.8, front); else { g.fillStyle = front; g.fillText(text, w / 2, h * 0.54); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
-const boardMaterial = i => new THREE.MeshStandardMaterial({ map: words(WORDS[i][0], css(hex(WORDS[i][1]).lerp(BLACK, 0.25)), css(PALE)), roughness: 0.6, side: THREE.DoubleSide });
+const boardMaterial = i => new THREE.MeshLambertMaterial({ map: words(WORDS[i][0], css(hex(WORDS[i][1]).lerp(BLACK, 0.25)), css(PALE)), side: THREE.DoubleSide });
 function decorate(chunk, n, x0, x1) {
-  const r = seeded(n * 991 + spec.seed * 7), put = (name, x, y, z, ry = 0, s = 1, color = null, rx = 0, rz = 0) => chunk.props.push({ name, m: place(x, y, z, rx, ry, rz, s).clone(), color, x, room: /^(butte|cone)/.test(name) ? 70 : name === 'stand' || name === 'beam' ? 34 : 9 + 8 * s });
+  const r = seeded(n * 991 + spec.seed * 7), put = (name, x, y, z, ry = 0, s = 1, color = null, rx = 0, rz = 0) => chunk.props.push({ name, m: place(x, y, z, rx, ry, rz, s).clone(), color, x, room: /^(butte|cone)/.test(name) ? 70 : name === 'stand' || name === 'footing' || name === 'beam' ? 34 : 9 + 8 * s });
   for (const [name, many, z0, z1, s0, s1, front] of GROWS[LK]) for (let i = many * CHUNK / 32; i > 0; i--) {
     if (r() > i) break; const x = lerp(x0, x1, r()), q = r(), z = front && r() < 0.28 ? lerp(5.5, 9, r()) : lerp(z0, z1, q * q), y = groundAt(x, z), s = lerp(s0, s1, r()) * (front && z > 0 ? 0.6 : 1); if (inGap(x, 5) || y < LIQUID + 1 && L.sea) continue;
     put(name, x, y - 0.12, z, /butte/.test(name) ? r() : r() * TAU, s);
   }
   for (let i = 0; i < L.tufts; i++) { const x = lerp(x0, x1, r()), q = r(), z = r() < 0.3 ? lerp(4, 11, r()) : lerp(-6.4, -26, q * q), y = groundAt(x, z); if (inGap(x, 3) || vn(x * 0.12, z * 0.15) < 0.25) continue; put('tuft', x, y - 0.03, z, r() * TAU, lerp(0.7, 1.5, r()) * (z > 0 ? 0.75 : 1)); }
-  for (let x = Math.ceil(x0 / 9) * 9; x < x1; x += 9) if (!inGap(x, 1)) { const i = Math.round(x / 9); put('flag' + (i % 2 ? 0 : 1), x, groundAt(x, -5.5), -5.5, 0, 1); if (i % 2) put('flag' + (i % 4 === 1 ? 2 : 3), x + 4, groundAt(x + 4, 3.5), 3.5, 0, 0.85); }
+  for (let x = Math.ceil(x0 / 9) * 9; x < x1; x += 9) if (!inGap(x, 1)) { const i = Math.round(x / 9); put('flag' + (i % 2 ? 0 : 1), x, groundAt(x, -5.5), -5.5, 0, 1); if (i % 2) put('flag' + (i % 4 === 1 ? 2 : 3), x + 4, groundAt(x + 4, 3.7), 3.7, 0, 0.5); }
   if (r() < (LK === 'stadium' ? 1 : 0.5)) { const i = Math.floor(r() * 4), from = x0 + 4 + r() * 12; for (let j = 0; j < 4; j++) { const x = from + j * 4.1; if (inGap(x, 3)) continue; const a = groundAt(x - 2, -6.6), b = groundAt(x + 2, -6.6); if (Math.abs(a - b) > 1.6) continue; put('board' + (j % 2 ? 1 : i), x, (a + b) / 2, -6.6, 0, 1, null, 0, Math.atan2(b - a, 4)); } }
   for (const m of track.marks) if (m.type === 'canyon' && m.x >= x0 && m.x < x1) {
     // A wooden deck laid on the last metres before the lip, following its curve, and a trestle down the cliff.
@@ -882,7 +1445,7 @@ function decorate(chunk, n, x0, x1) {
   }
   for (const g of track.gates) if (g.x >= x0 && g.x < x1) { put(g.last ? 'finish' : 'arch', g.x, g.y, 0); put(g.last ? 'signEnd' : 'signFuel', g.x - 1, g.y + 5.3, -1.2); if (LK !== 'stadium' && LK !== 'moon') for (let i = 0; i < (g.last ? 90 : 44); i++) { const x = g.x + lerp(-13, g.last ? 26 : 13, r()), z = -8 - r() * 5; put('person', x, groundAt(x, z), z, r() * 0.8 - 0.4, 0.95 + r() * 0.15, SHIRTS[Math.floor(r() * 8)]); } else if (LK === 'moon') put('dome', g.x + 4, groundAt(g.x + 4, -17), -17, 0.4, 0.8); for (const [a, z] of [[-3, -6.9], [3, -6.9], [5, -7]]) put('hay', g.x + a, groundAt(g.x + a, z), z, r() * 0.3); }
   for (const g of track.gates) if (g.x >= x0 && g.x < x1) for (let i = 0; i < 6; i++) { const x = g.x - 17 + i * 6.8 + (i > 2 ? 2 : 0); put('banner' + i % 2, x, groundAt(x, -7.3), -7.3, 0, LK === 'stadium' ? 0.8 : 1); }
-  if (LK === 'stadium') for (let x = Math.ceil(x0 / 16) * 16; x < x1; x += 16) { const y = Math.max(...[0, 4, 8, 12, 16].map(a => groundAt(x + a, -12.5))); put('stand', x + 8, y, -14); for (let row = 0; row < 12; row++) for (let i = 0; i < 12; i++) if (r() < 0.82) put('fan', x + 1.3 + i * 1.25 + r() * 0.3, y + row * 1.15 + 1, -14 - row * 1.75, 0, 1, SHIRTS[Math.floor(r() * 8)]); if (Math.round(x / 16) % 3 === 0) { put('tower', x, y, -12, 0, 1); put('beam', x, y + 24.5, -11.4, 0, 1, null, 0.5); } }
+  if (LK === 'stadium') for (let x = Math.ceil(x0 / 16) * 16; x < x1; x += 16) { const y = Math.max(...[0, 4, 8, 12, 16].map(a => groundAt(x + a, -12.5))); put('stand', x + 8, y, -14); put('footing', x + 8, y, -14); for (let row = 0; row < 12; row++) for (let i = 0; i < 12; i++) if (r() < 0.82) put('fan', x + 1.3 + i * 1.25 + r() * 0.3, y + row * 1.15 + 1, -14 - row * 1.75, 0, 1, SHIRTS[Math.floor(r() * 8)]); if (Math.round(x / 16) % 3 === 0) { put('tower', x, y, -12, 0, 1); put('beam', x, y + 24.5, -11.4, 0, 1, null, 0.5); } }
   if (LK === 'volcano' && n % 7 === 3) put('cone', x0 + 30, -14, -205, n, 1);
   if (LK === 'coast') { if (n % 2) put('boat' + (n % 4 === 1 ? 0 : 1), x0 + r() * 30, LIQUID + 0.3, -95 - r() * 70, r() < 0.5 ? 0 : Math.PI, 1.2 + r()); }
 }
@@ -893,9 +1456,11 @@ function refill() {
   // Only what the camera can see, or will see within the next few metres.
   camera.updateMatrixWorld(); _view.setFromProjectionMatrix(_M2.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); seen.at.copy(camera.position); camera.getWorldDirection(seen.dir); seen.fov = camera.fov;
   for (const c of chunks.values()) for (const p of c.props) { _ball.center.setFromMatrixPosition(p.m); _ball.radius = p.room; if (_view.intersectsSphere(_ball)) fixedPool(p.name).put(p.m, p.color); }
+  // The first picture of a track shows one of everything, too small to see: then it all sits ready in the graphics chip.
+  if (warm > 0) { warm--; refillSoon = true; camera.getWorldDirection(_look).multiplyScalar(9).add(camera.position); for (const k in fixed) fixed[k].put(place(_look.x, _look.y, _look.z, 0, 0, 0, 0.0004), WHITE); }
   for (const k in fixed) fixed[k].end();
 }
-let refillSoon = true;
+let refillSoon = true, warm = 3;
 function growWorld(x, all = false) {
   const a = Math.floor((x - 62) / CHUNK), b = Math.floor((x + 225) / CHUNK); let made = 0; track.grow((b + 2) * CHUNK);
   for (const n of [...chunks.keys()]) if (n < a || n > b) { dropChunk(n); made++; }
@@ -974,7 +1539,7 @@ function wear(next) {
   put(skyU.uTop, day ? top.clone().lerp(WHITE, 0.55) : top); put(skyU.uLow, day ? low.clone().lerp(WHITE, 0.6) : low); put(skyU.uSun, sunC);
   put(skyU.uPeak2, L.rock.clone().lerp(low, day ? 0.7 : 0.55)); put(skyU.uPeak, L.rock.clone().lerp(low, day ? 0.5 : 0.28).lerp(top, 0.22)); skyU.uRidge.value = L.ridge; skyU.uSize.value = of(L.sunSize); skyU.uStars.value = day ? 0 : of(L.stars); skyU.uClouds.value = of(L.clouds);
   const [el, az] = L.sunAt, a = 0.62 + (az - 0.1) + (WHEN ? 0.18 : 0); skyU.uSunDir.value.set(Math.cos(a) * Math.sqrt(1 - el * el), el * (WHEN ? 0.6 : 0.85), -Math.sin(a) * Math.sqrt(1 - el * el)).normalize();
-  put(world.uRock, L.rock); put(world.uStrata, L.strata); world.uGlow.value = L.lava ? (DARK ? 1 : 0.5) : 0; world.uWet.value = LK === 'pines' || LK === 'stadium' ? 1 : 0; put(world.uLiquid, of(L.liquid) ?? mix(P.blue, P.background, 0.5));
+  put(world.uRock, L.rock); put(world.uStrata, L.strata); world.uGlow.value = L.lava ? (DARK ? 1 : 0.5) : 0; put(world.uLiquid, of(L.liquid) ?? mix(P.blue, P.background, 0.5));
   liquid.visible = LK !== 'moon' && LK !== 'stadium' && LK !== 'mesa'; liquid.position.y = LIQUID;
   scene.fog.color.copy(skyU.uLow.value).lerp(skyU.uTop.value, LK === 'moon' ? 0.6 : 0.16); scene.fog.near = { moon: 200, pines: 30, mesa: 80, volcano: 60 }[LK] ?? 70; scene.fog.far = { moon: 600, pines: 205, mesa: 380, volcano: 300 }[LK] ?? 320; scene.background.copy(scene.fog.color);
   const lightC = LK === 'stadium' ? mix(P.blue, '#ffffff', 0.82) : sunC.clone().lerp(WHITE, WHEN ? 0.12 : 0.3);
@@ -983,8 +1548,8 @@ function wear(next) {
   fill.color.copy(LK === 'volcano' ? mix(P.orange, '#ffffff', 0.25) : mix(P.blue, '#ffffff', 0.6)); fill.intensity = DARK ? { mesa: 1.0, pines: 0.95, coast: 1.0, stadium: 1.6, volcano: 1.25, moon: 0.8 }[LK] : 0.5;
   shared.uRim.value.copy(sunC).multiplyScalar(DARK ? (LK === 'stadium' ? 0.35 : 0.5) : 0);
   // Everything this land can show is made ready now, behind the title, not in the middle of a ride.
-  for (const name of [...GROWS[LK].map(g => g[0]), 'tuft', 'person', 'hay', 'arch', 'finish', 'signFuel', 'signEnd', 'plank', 'trestle', 'flag0', 'flag1', 'flag2', 'flag3', 'banner0', 'banner1', 'board0', 'board1', 'board2', 'board3', ...(LK === 'stadium' ? ['stand', 'fan', 'tower', 'beam'] : LK === 'coast' ? ['boat0', 'boat1'] : LK === 'volcano' ? ['cone'] : LK === 'moon' ? ['dome'] : [])]) fixedPool(name);
-  renderer.compile(scene, camera);
+  for (const name of [...GROWS[LK].map(g => g[0]), 'tuft', 'person', 'hay', 'arch', 'finish', 'signFuel', 'signEnd', 'plank', 'trestle', 'flag0', 'flag1', 'flag2', 'flag3', 'banner0', 'banner1', 'board0', 'board1', 'board2', 'board3', ...(LK === 'stadium' ? ['stand', 'footing', 'fan', 'tower', 'beam'] : LK === 'coast' ? ['boat0', 'boat1'] : LK === 'volcano' ? ['cone'] : LK === 'moon' ? ['dome'] : [])]) fixedPool(name);
+  renderer.compile(scene, camera); warm = 3; refillSoon = true;
   const m = motes.material.uniforms, k = L.motes; motes.visible = k >= 0; if (k === 1) { put(m.uA, HOT); put(m.uB, PALE); put(m.uC, hex(P.green)); m.uGo.value.set(-0.6, 0.12, 0.3); m.uBig.value = 0.07; m.uShine.value = 1.3; } else if (k === 2) { put(m.uA, hex(P.orange)); put(m.uB, hex(P.red)); put(m.uC, HOT); m.uGo.value.set(-1.5, 2.6, 0.4); m.uBig.value = 0.085; m.uShine.value = 2.4; } else if (k === 3) { put(m.uA, hex(P.accent)); put(m.uB, hex(P.magenta)); put(m.uC, HOT); m.uGo.value.set(-0.5, -1.6, 0.2); m.uBig.value = 0.12; m.uShine.value = 1.1; } else { put(m.uA, PALE); put(m.uB, L.strata); put(m.uC, HOT); m.uGo.value.set(-2.2, 0.1, 0.4); m.uBig.value = 0.045; m.uShine.value = 0.9; }
 }
 
@@ -1423,14 +1988,15 @@ class Rider {
 }
 
 // --- drawing at the size this computer can keep up with ------------------------------
-let composer = null, bloom = null, quality = Math.min(1, saved.get('quality', 0.9) * 1.08), _slowFrames = { n: 0, sum: 0, last: 0, skip: 90 };
+let composer = null, bloom = null, quality = Math.min(1, saved.get('quality', 0.75) * 1.04), _slowFrames = { n: 0, sum: 0, last: 0, skip: 90 };
 function buildComposer() {
   renderer.toneMapping = THREE.NeutralToneMapping;
   if (!DARK) return;
-  composer = new THREE.EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType }));
+  // Four bytes a point in place of eight: half the traffic, and nobody sees the difference.
+  composer = new THREE.EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type }));
   composer.addPass(new THREE.RenderPass(scene, camera));
   bloom = new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.34, 0.5, 0.92);
-  const full = bloom.setSize; bloom.setSize = function (w, h) { full.call(this, w / 1.6, h / 1.6); };
+  const full = bloom.setSize; bloom.setSize = function (w, h) { full.call(this, w / 2.6, h / 2.6); };
   composer.addPass(bloom);
   composer.addPass(new THREE.OutputPass());
   composer.addPass(smoothEdges());
@@ -1461,16 +2027,14 @@ function smoothEdges() {
     render(r, write, read) { uniforms.tMap.value = read.texture; r.setRenderTarget(this.renderToScreen ? null : write); r.render(quadScene, eye); } };
 }
 function renderScene() { if (composer) composer.render(); else renderer.render(scene, camera); }
+// Watches the true average, the stops included: a tired graphics chip looks fast for a while and then stands still.
 function watchSpeed() {
-  const now = performance.now(), took = now - _slowFrames.last;
-  _slowFrames.last = now;
-  if (document.hidden || took > 250 || state === 'paused') return;
+  const now = performance.now(), took = now - _slowFrames.last; _slowFrames.last = now;
+  if (document.hidden || took > 900 || state === 'paused') { _slowFrames.n = _slowFrames.sum = 0; return; }
   if (_slowFrames.skip-- > 0) return;
-  _slowFrames.sum += took;
-  if (++_slowFrames.n < 50) return;
-  const mean = _slowFrames.sum / _slowFrames.n;
-  _slowFrames.n = _slowFrames.sum = 0;
-  if (mean > 18.5 && quality > 0.5) { quality = Math.max(0.5, quality * clamp(Math.sqrt(16.7 / mean), 0.7, 0.94)); if (!FIXED_SEED) saved.set('quality', quality); resized(); _slowFrames.skip = 20; }
+  _slowFrames.sum += took; if (++_slowFrames.n < 75 && _slowFrames.sum < 2000) return;
+  const mean = _slowFrames.sum / _slowFrames.n; _slowFrames.n = _slowFrames.sum = 0;
+  if (mean > 18.2 && quality > 0.5) { quality = Math.max(0.5, quality * clamp(Math.sqrt(16 / mean), 0.75, 0.95)); if (!FIXED_SEED) saved.set('quality', quality); resized(); _slowFrames.skip = 12; }
 }
 // --- THE SOUND ---------------------------------------------------------------------
 // Everything is made here, nothing is loaded: the music, the engines and the effects meet in one limiter. The music is
@@ -1619,7 +2183,7 @@ const MEDALS = ['', 'BRONZE', 'SILVER', 'GOLD'], clock = t => `${Math.floor(t / 
 formatScore = v => (spec.gates ? clock(v) : `${Math.floor(v).toLocaleString()} m`);
 
 function build() {
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.035; Object.assign(sun.shadow.camera, { left: -34, right: 44, top: 30, bottom: -26, near: 1, far: 140 }); scene.add(sun.target);
+  renderer.shadowMap.type = THREE.PCFShadowMap; sun.shadow.mapSize.set(1536, 1536); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.035; Object.assign(sun.shadow.camera, { left: -34, right: 44, top: 30, bottom: -26, near: 1, far: 140 }); scene.add(sun.target);
   fill = new THREE.DirectionalLight('#ffffff', 1); fill.position.set(-0.45, 0.5, 1); scene.add(fill); scene.traverse(o => { if (o.isHemisphereLight) hemi = o; });
   soft = modelMaterial({ side: THREE.FrontSide }); crisp = modelMaterial({ flatShading: true }); const gloss = tags => modelMaterial({ roughness: 0.42, metalness: 0.12, envMapIntensity: 0.6 }, tags), shiny = gloss();
   // Who pays for the racing: every sticker on bike and rider. The numbers are metres on the part itself.
@@ -1734,7 +2298,7 @@ function aimCamera(dt) {
   eye.high = damp(eye.high, up, up > eye.high ? 3 : 1.4, dt); eye.look = damp(eye.look, fast, 1.2, dt); const k = eye.high;
   if (title) { _at.set(b.x - 3.4 + Math.sin(t * 0.13) * 3.5, b.y + 1.9 + Math.sin(t * 0.19) * 0.5, 9); _to.set(b.x + 3.2, b.y - 0.35, -1.5); }
   else if (end) { const a = overAt * 0.22 - 0.5; _at.set(b.x + Math.sin(a) * 8, b.y + 1.9, Math.cos(a) * 8.4); _to.set(b.x + 0.8, b.y + 0.9, 0); }
-  else { _at.set(b.x - 4.2 - k * 1.5 - eye.look * 1.2, lerp(b.y, floorY, 0.25) + 3.1 + k * 1.4, 12.4 + k * 5.5 + eye.look * 2.4); _to.set(b.x + 5.4 + eye.look * 1.6, lerp(b.y, floorY, 0.16) + 1.25 - k * 1.2, -2.6); }
+  else { _at.set(b.x - 3.6 - k * 1.7 - eye.look * 1.2, lerp(b.y, floorY, 0.25) + 2.7 + k * 1.5, 10.6 + k * 6 + eye.look * 2.6); _to.set(b.x + 4.7 + eye.look * 1.9, lerp(b.y, floorY, 0.16) + 1.25 - k * 1.2, -2.6); }
   const low = groundAt(_at.x, _at.z) + 1.1; if (_at.y < low) _at.y = low;
   if (eye.fresh) { eye.at.copy(_at); eye.to.copy(_to); eye.fresh = false; eye.x = b.x; }
   const run = b.x - eye.x; if (Math.abs(run) < 8) { eye.at.x += run; eye.to.x += run; } eye.x = b.x;

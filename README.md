@@ -8,6 +8,14 @@ git clone https://github.com/CompilingThings/omarchy-games && omarchy-games/inst
 
 Then open **Game Vibes** from the app launcher. `omarchy-games/install avalanche` installs just one.
 
+## Braap
+
+![Braap](docs/braap.jpg)
+
+Dirt bikes on twelve tracks in six places, from the desert to the moon, plus **Surprise me**: a brand-new track every ride.
+Every gate fills your tank. Flips and passing the other riders give a little extra fuel, and flips give a boost.
+Hold the gas, lean in the air, and land on your wheels. Beat the gold time on every track.
+
 ## Avalanche
 
 ![Avalanche](docs/avalanche.jpg)
@@ -25,8 +33,9 @@ Shoot the aliens, catch the wreckage and bolt it onto your ship. A mothership co
 
 | | Keyboard | Controller |
 |---|---|---|
-| Steer | ← → or A D | Stick or D-pad |
-| Hop, flip, shoot, start | Space | ✕ / A |
+| Steer, lean | ← → or A D | Stick or D-pad |
+| Gas, hop, flip, shoot, start | Space | ✕ / A |
+| Brake (Braap) | ↓ | ◯ / B |
 | Pause | Esc | Options / Menu |
 | Sound on or off | M | Share / View |
 | All controls | ? | △ / Y |

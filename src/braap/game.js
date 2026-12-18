@@ -22,7 +22,8 @@ const shared = { uTime: { value: 0 }, uCheer: { value: 0.4 }, uRim: { value: hex
 const css = c => (c.isColor ? '#' + c.getHexString() : c);
 // @tags.js
 function modelMaterial(options = {}, tags = null) {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.02, ...options });
+  // Only bikes and riders shine; everything else gets plain, much faster light.
+  const material = options.roughness ? new THREE.MeshStandardMaterial({ vertexColors: true, ...options }) : new THREE.MeshLambertMaterial({ vertexColors: true, ...options });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, shared); if (tags) Object.assign(shader.uniforms, { uTags: tags.map, uTagAt: tags.rect, uTagBack: tags.back });
     shader.vertexShader = shader.vertexShader
@@ -75,15 +76,15 @@ function bakeDetail() {
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const i = y * n + x, g = (a, b) => h[((b + n) % n) * n + (a + n) % n] + 0.35 * peb[((b + n) % n) * n + (a + n) % n]; data.set([128 + 900 * (g(x - 1, y) - g(x + 1, y)), 128 + 900 * (g(x, y - 1) - g(x, y + 1)), h[i] * 255 / 1.1, peb[i] * 255].map(v => clamp(v, 0, 255)), i * 4); }
   const t = new THREE.DataTexture(data, n, n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
 }
-const world = { uDetail: { value: null }, uRock: { value: hex('#000') }, uStrata: { value: hex('#000') }, uLiquid: { value: hex('#000') }, uGlow: { value: 0 }, uTime: shared.uTime, uWet: { value: 0 } };
+const world = { uDetail: { value: null }, uRock: { value: hex('#000') }, uStrata: { value: hex('#000') }, uLiquid: { value: hex('#000') }, uGlow: { value: 0 }, uTime: shared.uTime };
 function buildGround() {
   detail = world.uDetail.value = bakeDetail();
-  groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
+  groundMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   groundMat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, world);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float aTrack; varying float vTrack; varying vec3 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vAt = position; vTrack = aTrack;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vTrack; varying vec3 vAt; uniform sampler2D uDetail; uniform vec3 uRock, uStrata, uLiquid; uniform float uGlow, uTime, uWet; vec4 fineD, wideD; float cliff;')
+      .replace('#include <common>', '#include <common>\nvarying float vTrack; varying vec3 vAt; uniform sampler2D uDetail; uniform vec3 uRock, uStrata, uLiquid; uniform float uGlow, uTime; vec4 fineD, wideD; float cliff;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         fineD = texture2D(uDetail, vAt.xz * 0.21); wideD = texture2D(uDetail, vAt.xz * 0.037 + 0.3);
         vec3 up = normalize(cross(dFdx(vAt), dFdy(vAt))); cliff = smoothstep(0.5, 0.3, abs(up.y)) * (1.0 - vTrack * 0.6);
@@ -96,7 +97,6 @@ function buildGround() {
       .replace('#include <normal_fragment_maps>', `
         vec2 tilt = (fineD.rg - 0.5) * mix(0.75, 0.55, vTrack) + (wideD.rg - 0.5) * 0.5; tilt.y += (texture2D(uDetail, vec2(vAt.x * 0.018, vAt.z * 0.17)).g - 0.5) * 1.15 * vTrack;
         normal = normalize(normal + mat3(viewMatrix) * vec3(tilt.x, 0.0, tilt.y) * (1.0 - cliff * 0.6));`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.56, uWet * vTrack * smoothstep(0.55, 0.3, wideD.b));')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         // Lava light on the walls above it, and in the cracks of the ground far from the track.
         float hot = uGlow * (smoothstep(-5.0, -18.0, vAt.y) * 0.75 + (1.0 - vTrack) * (1.0 - cliff) * smoothstep(0.02, 0.0, abs(wideD.b - 0.5)) * smoothstep(-9.0, -13.0, vAt.z) * 1.6 * (0.7 + 0.3 * sin(uTime + vAt.x)));
@@ -140,14 +140,14 @@ const inGap = (x, room = 2) => track.gaps.some(g => x > g.a - room && x < g.b + 
 function model(name) {
   const kind = +(/\d+$/.exec(name)?.[0] ?? 0), base = name.replace(/\d+$/, '');
   if (base === 'rock') return MODELS.boulder(LK === 'stadium' ? LANDS.mesa.rock : L.rock)(1 + kind * 4);
-  if (base === 'banner') return bannerModel([hex(P.accent), hex(P.magenta)][kind]); if (base === 'tuft') return MODELS.tuft(L.grass); if (base === 'flag') return MODELS.flag([hex(P.accent), HOT, hex(P.red), PALE][kind]); if (base === 'fan') return fanModel();
+  if (base === 'banner') return bannerModel([hex(P.accent), hex(P.magenta)][kind]); if (base === 'footing') return new Kit().add(new THREE.BoxGeometry(16, 7, 23), INK.clone().lerp(hex(P.blue), 0.12), { at: [0, -3.45, -10.6], paint: (c, p, n, i) => (p.getY(i) < 0 ? c.lerp(BLACK, 0.5) : c) }).done(); if (base === 'tuft') return MODELS.tuft(L.grass); if (base === 'flag') return MODELS.flag([hex(P.accent), HOT, hex(P.red), PALE][kind]); if (base === 'fan') return fanModel();
   return MODELS[base](kind);
 }
 function fixedPool(name) {
   const key = (/^(rock|tuft)/.test(name) ? LK + ':' : '') + name; if (fixed[key]) return fixed[key];
   if (name.startsWith('board')) return fixed[key] = new Pool(new THREE.PlaneGeometry(4, 1).translate(0, 0.72, 0), 40, boardMaterial(+name.slice(5)));
-  const people = name === 'person' || name === 'fan', printed = { flag: () => sheet([-0.98, 1.1, 0.96, 0.52], null, [['ICON', -0.5, 1.36, 0.3, INK]], 256), banner: () => sheet([-0.1, 0.4, 1.3, 4.6], null, [['OMARCHY', 0.52, 2.55, 3.1, PALE, Math.PI / 2]], 256), boat: () => sheet([-3, 0, 6, 8], null, [['ICON', -0.9, 3, 1.1, INK]], 256) }[name.replace(/\d+$/, '')];
-  return fixed[key] = new Pool(model(name), name === 'tuft' ? 2600 : name === 'fan' ? 2600 : people ? 500 : 260, printed ? paper[name.replace(/\d+$/, '')] ??= modelMaterial({}, printed()) : /^(rock|spike)/.test(name) ? crisp : soft, { tint: people, shadow: !['tuft', 'fan', 'butte0', 'butte1', 'cone', 'stand'].includes(name) });
+  const people = name === 'person' || name === 'fan', printed = { flag: () => sheet([-0.98, 1.1, 0.96, 0.52], null, [['ICON', -0.36, 1.36, 0.24, INK]], 256), banner: () => sheet([-0.1, 0.4, 1.3, 4.6], null, [['OMARCHY', 0.52, 2.55, 3.1, PALE, Math.PI / 2]], 256), boat: () => sheet([-3, 0, 6, 8], null, [['ICON', -0.9, 3, 1.1, INK]], 256) }[name.replace(/\d+$/, '')];
+  return fixed[key] = new Pool(model(name), name === 'tuft' ? 2600 : name === 'fan' ? 2600 : people ? 500 : 260, printed ? paper[name.replace(/\d+$/, '')] ??= modelMaterial({}, printed()) : /^(rock|spike)/.test(name) ? crisp : soft, { tint: people, shadow: !['tuft', 'fan', 'butte0', 'butte1', 'cone', 'stand', 'footing'].includes(name) });
 }
 // A tall bent flag on a pole, and the airship over the stadium.
 function bannerModel(color) {
@@ -169,15 +169,15 @@ function words(text, back, front, w = 512, h = 128, check = false) {
   let size = h * 0.72; do { g.font = `italic 900 ${size}px ui-sans-serif, system-ui, sans-serif`; size -= 2; } while (g.measureText(text).width > w * 0.86); g.textAlign = 'center'; g.textBaseline = 'middle'; if (check) { g.fillStyle = back; g.fillRect(w * 0.5 - g.measureText(text).width / 2 - 16, h * 0.16, g.measureText(text).width + 32, h * 0.68); } if (text === 'OMARCHY') stamp(g, text, w / 2, h / 2, w * 0.8, front); else { g.fillStyle = front; g.fillText(text, w / 2, h * 0.54); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
-const boardMaterial = i => new THREE.MeshStandardMaterial({ map: words(WORDS[i][0], css(hex(WORDS[i][1]).lerp(BLACK, 0.25)), css(PALE)), roughness: 0.6, side: THREE.DoubleSide });
+const boardMaterial = i => new THREE.MeshLambertMaterial({ map: words(WORDS[i][0], css(hex(WORDS[i][1]).lerp(BLACK, 0.25)), css(PALE)), side: THREE.DoubleSide });
 function decorate(chunk, n, x0, x1) {
-  const r = seeded(n * 991 + spec.seed * 7), put = (name, x, y, z, ry = 0, s = 1, color = null, rx = 0, rz = 0) => chunk.props.push({ name, m: place(x, y, z, rx, ry, rz, s).clone(), color, x, room: /^(butte|cone)/.test(name) ? 70 : name === 'stand' || name === 'beam' ? 34 : 9 + 8 * s });
+  const r = seeded(n * 991 + spec.seed * 7), put = (name, x, y, z, ry = 0, s = 1, color = null, rx = 0, rz = 0) => chunk.props.push({ name, m: place(x, y, z, rx, ry, rz, s).clone(), color, x, room: /^(butte|cone)/.test(name) ? 70 : name === 'stand' || name === 'footing' || name === 'beam' ? 34 : 9 + 8 * s });
   for (const [name, many, z0, z1, s0, s1, front] of GROWS[LK]) for (let i = many * CHUNK / 32; i > 0; i--) {
     if (r() > i) break; const x = lerp(x0, x1, r()), q = r(), z = front && r() < 0.28 ? lerp(5.5, 9, r()) : lerp(z0, z1, q * q), y = groundAt(x, z), s = lerp(s0, s1, r()) * (front && z > 0 ? 0.6 : 1); if (inGap(x, 5) || y < LIQUID + 1 && L.sea) continue;
     put(name, x, y - 0.12, z, /butte/.test(name) ? r() : r() * TAU, s);
   }
   for (let i = 0; i < L.tufts; i++) { const x = lerp(x0, x1, r()), q = r(), z = r() < 0.3 ? lerp(4, 11, r()) : lerp(-6.4, -26, q * q), y = groundAt(x, z); if (inGap(x, 3) || vn(x * 0.12, z * 0.15) < 0.25) continue; put('tuft', x, y - 0.03, z, r() * TAU, lerp(0.7, 1.5, r()) * (z > 0 ? 0.75 : 1)); }
-  for (let x = Math.ceil(x0 / 9) * 9; x < x1; x += 9) if (!inGap(x, 1)) { const i = Math.round(x / 9); put('flag' + (i % 2 ? 0 : 1), x, groundAt(x, -5.5), -5.5, 0, 1); if (i % 2) put('flag' + (i % 4 === 1 ? 2 : 3), x + 4, groundAt(x + 4, 3.5), 3.5, 0, 0.85); }
+  for (let x = Math.ceil(x0 / 9) * 9; x < x1; x += 9) if (!inGap(x, 1)) { const i = Math.round(x / 9); put('flag' + (i % 2 ? 0 : 1), x, groundAt(x, -5.5), -5.5, 0, 1); if (i % 2) put('flag' + (i % 4 === 1 ? 2 : 3), x + 4, groundAt(x + 4, 3.7), 3.7, 0, 0.5); }
   if (r() < (LK === 'stadium' ? 1 : 0.5)) { const i = Math.floor(r() * 4), from = x0 + 4 + r() * 12; for (let j = 0; j < 4; j++) { const x = from + j * 4.1; if (inGap(x, 3)) continue; const a = groundAt(x - 2, -6.6), b = groundAt(x + 2, -6.6); if (Math.abs(a - b) > 1.6) continue; put('board' + (j % 2 ? 1 : i), x, (a + b) / 2, -6.6, 0, 1, null, 0, Math.atan2(b - a, 4)); } }
   for (const m of track.marks) if (m.type === 'canyon' && m.x >= x0 && m.x < x1) {
     // A wooden deck laid on the last metres before the lip, following its curve, and a trestle down the cliff.
@@ -186,7 +186,7 @@ function decorate(chunk, n, x0, x1) {
   }
   for (const g of track.gates) if (g.x >= x0 && g.x < x1) { put(g.last ? 'finish' : 'arch', g.x, g.y, 0); put(g.last ? 'signEnd' : 'signFuel', g.x - 1, g.y + 5.3, -1.2); if (LK !== 'stadium' && LK !== 'moon') for (let i = 0; i < (g.last ? 90 : 44); i++) { const x = g.x + lerp(-13, g.last ? 26 : 13, r()), z = -8 - r() * 5; put('person', x, groundAt(x, z), z, r() * 0.8 - 0.4, 0.95 + r() * 0.15, SHIRTS[Math.floor(r() * 8)]); } else if (LK === 'moon') put('dome', g.x + 4, groundAt(g.x + 4, -17), -17, 0.4, 0.8); for (const [a, z] of [[-3, -6.9], [3, -6.9], [5, -7]]) put('hay', g.x + a, groundAt(g.x + a, z), z, r() * 0.3); }
   for (const g of track.gates) if (g.x >= x0 && g.x < x1) for (let i = 0; i < 6; i++) { const x = g.x - 17 + i * 6.8 + (i > 2 ? 2 : 0); put('banner' + i % 2, x, groundAt(x, -7.3), -7.3, 0, LK === 'stadium' ? 0.8 : 1); }
-  if (LK === 'stadium') for (let x = Math.ceil(x0 / 16) * 16; x < x1; x += 16) { const y = Math.max(...[0, 4, 8, 12, 16].map(a => groundAt(x + a, -12.5))); put('stand', x + 8, y, -14); for (let row = 0; row < 12; row++) for (let i = 0; i < 12; i++) if (r() < 0.82) put('fan', x + 1.3 + i * 1.25 + r() * 0.3, y + row * 1.15 + 1, -14 - row * 1.75, 0, 1, SHIRTS[Math.floor(r() * 8)]); if (Math.round(x / 16) % 3 === 0) { put('tower', x, y, -12, 0, 1); put('beam', x, y + 24.5, -11.4, 0, 1, null, 0.5); } }
+  if (LK === 'stadium') for (let x = Math.ceil(x0 / 16) * 16; x < x1; x += 16) { const y = Math.max(...[0, 4, 8, 12, 16].map(a => groundAt(x + a, -12.5))); put('stand', x + 8, y, -14); put('footing', x + 8, y, -14); for (let row = 0; row < 12; row++) for (let i = 0; i < 12; i++) if (r() < 0.82) put('fan', x + 1.3 + i * 1.25 + r() * 0.3, y + row * 1.15 + 1, -14 - row * 1.75, 0, 1, SHIRTS[Math.floor(r() * 8)]); if (Math.round(x / 16) % 3 === 0) { put('tower', x, y, -12, 0, 1); put('beam', x, y + 24.5, -11.4, 0, 1, null, 0.5); } }
   if (LK === 'volcano' && n % 7 === 3) put('cone', x0 + 30, -14, -205, n, 1);
   if (LK === 'coast') { if (n % 2) put('boat' + (n % 4 === 1 ? 0 : 1), x0 + r() * 30, LIQUID + 0.3, -95 - r() * 70, r() < 0.5 ? 0 : Math.PI, 1.2 + r()); }
 }
@@ -197,9 +197,11 @@ function refill() {
   // Only what the camera can see, or will see within the next few metres.
   camera.updateMatrixWorld(); _view.setFromProjectionMatrix(_M2.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); seen.at.copy(camera.position); camera.getWorldDirection(seen.dir); seen.fov = camera.fov;
   for (const c of chunks.values()) for (const p of c.props) { _ball.center.setFromMatrixPosition(p.m); _ball.radius = p.room; if (_view.intersectsSphere(_ball)) fixedPool(p.name).put(p.m, p.color); }
+  // The first picture of a track shows one of everything, too small to see: then it all sits ready in the graphics chip.
+  if (warm > 0) { warm--; refillSoon = true; camera.getWorldDirection(_look).multiplyScalar(9).add(camera.position); for (const k in fixed) fixed[k].put(place(_look.x, _look.y, _look.z, 0, 0, 0, 0.0004), WHITE); }
   for (const k in fixed) fixed[k].end();
 }
-let refillSoon = true;
+let refillSoon = true, warm = 3;
 function growWorld(x, all = false) {
   const a = Math.floor((x - 62) / CHUNK), b = Math.floor((x + 225) / CHUNK); let made = 0; track.grow((b + 2) * CHUNK);
   for (const n of [...chunks.keys()]) if (n < a || n > b) { dropChunk(n); made++; }
@@ -278,7 +280,7 @@ function wear(next) {
   put(skyU.uTop, day ? top.clone().lerp(WHITE, 0.55) : top); put(skyU.uLow, day ? low.clone().lerp(WHITE, 0.6) : low); put(skyU.uSun, sunC);
   put(skyU.uPeak2, L.rock.clone().lerp(low, day ? 0.7 : 0.55)); put(skyU.uPeak, L.rock.clone().lerp(low, day ? 0.5 : 0.28).lerp(top, 0.22)); skyU.uRidge.value = L.ridge; skyU.uSize.value = of(L.sunSize); skyU.uStars.value = day ? 0 : of(L.stars); skyU.uClouds.value = of(L.clouds);
   const [el, az] = L.sunAt, a = 0.62 + (az - 0.1) + (WHEN ? 0.18 : 0); skyU.uSunDir.value.set(Math.cos(a) * Math.sqrt(1 - el * el), el * (WHEN ? 0.6 : 0.85), -Math.sin(a) * Math.sqrt(1 - el * el)).normalize();
-  put(world.uRock, L.rock); put(world.uStrata, L.strata); world.uGlow.value = L.lava ? (DARK ? 1 : 0.5) : 0; world.uWet.value = LK === 'pines' || LK === 'stadium' ? 1 : 0; put(world.uLiquid, of(L.liquid) ?? mix(P.blue, P.background, 0.5));
+  put(world.uRock, L.rock); put(world.uStrata, L.strata); world.uGlow.value = L.lava ? (DARK ? 1 : 0.5) : 0; put(world.uLiquid, of(L.liquid) ?? mix(P.blue, P.background, 0.5));
   liquid.visible = LK !== 'moon' && LK !== 'stadium' && LK !== 'mesa'; liquid.position.y = LIQUID;
   scene.fog.color.copy(skyU.uLow.value).lerp(skyU.uTop.value, LK === 'moon' ? 0.6 : 0.16); scene.fog.near = { moon: 200, pines: 30, mesa: 80, volcano: 60 }[LK] ?? 70; scene.fog.far = { moon: 600, pines: 205, mesa: 380, volcano: 300 }[LK] ?? 320; scene.background.copy(scene.fog.color);
   const lightC = LK === 'stadium' ? mix(P.blue, '#ffffff', 0.82) : sunC.clone().lerp(WHITE, WHEN ? 0.12 : 0.3);
@@ -287,8 +289,8 @@ function wear(next) {
   fill.color.copy(LK === 'volcano' ? mix(P.orange, '#ffffff', 0.25) : mix(P.blue, '#ffffff', 0.6)); fill.intensity = DARK ? { mesa: 1.0, pines: 0.95, coast: 1.0, stadium: 1.6, volcano: 1.25, moon: 0.8 }[LK] : 0.5;
   shared.uRim.value.copy(sunC).multiplyScalar(DARK ? (LK === 'stadium' ? 0.35 : 0.5) : 0);
   // Everything this land can show is made ready now, behind the title, not in the middle of a ride.
-  for (const name of [...GROWS[LK].map(g => g[0]), 'tuft', 'person', 'hay', 'arch', 'finish', 'signFuel', 'signEnd', 'plank', 'trestle', 'flag0', 'flag1', 'flag2', 'flag3', 'banner0', 'banner1', 'board0', 'board1', 'board2', 'board3', ...(LK === 'stadium' ? ['stand', 'fan', 'tower', 'beam'] : LK === 'coast' ? ['boat0', 'boat1'] : LK === 'volcano' ? ['cone'] : LK === 'moon' ? ['dome'] : [])]) fixedPool(name);
-  renderer.compile(scene, camera);
+  for (const name of [...GROWS[LK].map(g => g[0]), 'tuft', 'person', 'hay', 'arch', 'finish', 'signFuel', 'signEnd', 'plank', 'trestle', 'flag0', 'flag1', 'flag2', 'flag3', 'banner0', 'banner1', 'board0', 'board1', 'board2', 'board3', ...(LK === 'stadium' ? ['stand', 'footing', 'fan', 'tower', 'beam'] : LK === 'coast' ? ['boat0', 'boat1'] : LK === 'volcano' ? ['cone'] : LK === 'moon' ? ['dome'] : [])]) fixedPool(name);
+  renderer.compile(scene, camera); warm = 3; refillSoon = true;
   const m = motes.material.uniforms, k = L.motes; motes.visible = k >= 0; if (k === 1) { put(m.uA, HOT); put(m.uB, PALE); put(m.uC, hex(P.green)); m.uGo.value.set(-0.6, 0.12, 0.3); m.uBig.value = 0.07; m.uShine.value = 1.3; } else if (k === 2) { put(m.uA, hex(P.orange)); put(m.uB, hex(P.red)); put(m.uC, HOT); m.uGo.value.set(-1.5, 2.6, 0.4); m.uBig.value = 0.085; m.uShine.value = 2.4; } else if (k === 3) { put(m.uA, hex(P.accent)); put(m.uB, hex(P.magenta)); put(m.uC, HOT); m.uGo.value.set(-0.5, -1.6, 0.2); m.uBig.value = 0.12; m.uShine.value = 1.1; } else { put(m.uA, PALE); put(m.uB, L.strata); put(m.uC, HOT); m.uGo.value.set(-2.2, 0.1, 0.4); m.uBig.value = 0.045; m.uShine.value = 0.9; }
 }
 
@@ -393,7 +395,7 @@ const MEDALS = ['', 'BRONZE', 'SILVER', 'GOLD'], clock = t => `${Math.floor(t / 
 formatScore = v => (spec.gates ? clock(v) : `${Math.floor(v).toLocaleString()} m`);
 
 function build() {
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.035; Object.assign(sun.shadow.camera, { left: -34, right: 44, top: 30, bottom: -26, near: 1, far: 140 }); scene.add(sun.target);
+  renderer.shadowMap.type = THREE.PCFShadowMap; sun.shadow.mapSize.set(1536, 1536); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.035; Object.assign(sun.shadow.camera, { left: -34, right: 44, top: 30, bottom: -26, near: 1, far: 140 }); scene.add(sun.target);
   fill = new THREE.DirectionalLight('#ffffff', 1); fill.position.set(-0.45, 0.5, 1); scene.add(fill); scene.traverse(o => { if (o.isHemisphereLight) hemi = o; });
   soft = modelMaterial({ side: THREE.FrontSide }); crisp = modelMaterial({ flatShading: true }); const gloss = tags => modelMaterial({ roughness: 0.42, metalness: 0.12, envMapIntensity: 0.6 }, tags), shiny = gloss();
   // Who pays for the racing: every sticker on bike and rider. The numbers are metres on the part itself.
@@ -508,7 +510,7 @@ function aimCamera(dt) {
   eye.high = damp(eye.high, up, up > eye.high ? 3 : 1.4, dt); eye.look = damp(eye.look, fast, 1.2, dt); const k = eye.high;
   if (title) { _at.set(b.x - 3.4 + Math.sin(t * 0.13) * 3.5, b.y + 1.9 + Math.sin(t * 0.19) * 0.5, 9); _to.set(b.x + 3.2, b.y - 0.35, -1.5); }
   else if (end) { const a = overAt * 0.22 - 0.5; _at.set(b.x + Math.sin(a) * 8, b.y + 1.9, Math.cos(a) * 8.4); _to.set(b.x + 0.8, b.y + 0.9, 0); }
-  else { _at.set(b.x - 4.2 - k * 1.5 - eye.look * 1.2, lerp(b.y, floorY, 0.25) + 3.1 + k * 1.4, 12.4 + k * 5.5 + eye.look * 2.4); _to.set(b.x + 5.4 + eye.look * 1.6, lerp(b.y, floorY, 0.16) + 1.25 - k * 1.2, -2.6); }
+  else { _at.set(b.x - 3.6 - k * 1.7 - eye.look * 1.2, lerp(b.y, floorY, 0.25) + 2.7 + k * 1.5, 10.6 + k * 6 + eye.look * 2.6); _to.set(b.x + 4.7 + eye.look * 1.9, lerp(b.y, floorY, 0.16) + 1.25 - k * 1.2, -2.6); }
   const low = groundAt(_at.x, _at.z) + 1.1; if (_at.y < low) _at.y = low;
   if (eye.fresh) { eye.at.copy(_at); eye.to.copy(_to); eye.fresh = false; eye.x = b.x; }
   const run = b.x - eye.x; if (Math.abs(run) < 8) { eye.at.x += run; eye.to.x += run; } eye.x = b.x;
