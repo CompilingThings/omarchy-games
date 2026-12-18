@@ -330,8 +330,18 @@ function bend(A, B, l1, l2, pole, out) {                             // the knee
   _a.subVectors(B, A); const d = clamp(_a.length(), 0.05, l1 + l2 - 0.002), k = (l1 * l1 - l2 * l2 + d * d) / (2 * d); _a.normalize(); _b.copy(pole).addScaledVector(_a, -pole.dot(_a)).normalize();
   return out.copy(A).addScaledVector(_a, k).addScaledVector(_b, Math.sqrt(Math.max(0, l1 * l1 - k * k)));
 }
+// Where the body goes in each trick, in metres from the middle of the bike: x forward, y up, z to each side.
+// body, legs: which way the chest and the knees look. A foot with a fourth number is placed as it is, not mirrored.
+const POSES = [
+  { neck: [-0.02, 1.14], hip: [-0.26, 0.57], head: [0.07, 0.23], hands: [-0.2, 1.53, 0.5] },
+  { neck: [-0.07, 0.96], hip: [-0.67, 1.1], head: [0.19, 0.12], feet: [-1.5, 1.24, 0.16], knee: [0, -1, 0.1], body: [0.15, -1], legs: [0.15, -1] },
+  { neck: [0.06, 1.1], hip: [-0.36, 0.7], side: 0.12, footL: [-1.02, 0.72, 0.5, 1], footR: [-0.1, -0.2, 0.26], knee: [0.8, 0.3, 0.5] },
+  { neck: [0.0, 1.15], hip: [-0.22, 0.58], head: [0.08, 0.22], feet: [0.5, 1.02, 0.05], knee: [0, 0.6, 1.5], legs: [-0.3, 1] },
+  { neck: [0.15, 1.2], hip: [-0.38, 0.95], hands: [0.42, 0.74, 0.12], feet: [-0.34, 0.7, 0.16], knee: [1, 0.4, 0.2], whip: true },
+  { neck: [0.1, 2.06], hip: [0.0, 1.45], head: [0.07, 0.23], hands: [0.06, 2.55, 0.42], feet: [0.33, 0.68, 0.2], knee: [1, 0.2, 0.45] },
+];
 class Rider {
-  constructor(color, z) { this.color = color; this.z = z; this.j = {}; this.o = {}; for (const n of JOINTS) { this.j[n] = new THREE.Vector3(); this.o[n] = new THREE.Vector3(); } this.doll = false; this.M = new THREE.Matrix4(); this.lean = 0; this.low = 0; this.yaw = 0; this.yawTo = 0; this.front = new THREE.Vector3(1, 0, 0); this.loose = null; }
+  constructor(color, z) { this.color = color; this.z = z; this.j = {}; this.o = {}; for (const n of JOINTS) { this.j[n] = new THREE.Vector3(); this.o[n] = new THREE.Vector3(); } this.doll = false; this.M = new THREE.Matrix4(); this.lean = 0; this.low = 0; this.yaw = 0; this.yawTo = 0; this.front = new THREE.Vector3(1, 0, 0); this.look = this.front.clone(); this.legs = this.front.clone(); this.B = new THREE.Matrix4(); this.loose = null; }
   // Sits (well, stands) on bike b.
   sit(b, dt) {
     this.doll = false; this.loose = null; this.lean = damp(this.lean, b.lean, 14, dt); const squash = (b.wheels[0].c + b.wheels[1].c) / 2; this.low = damp(this.low, clamp(squash * 2.2 + (b.boost > 0 ? 0.35 : 0) + (b.ground ? 0.15 : Math.abs(b.w) > 3 ? 0.7 : 0.05), 0, 1), 12, dt);
@@ -341,9 +351,20 @@ class Rider {
     const back = Math.max(0, -this.lean), fwd = Math.max(0, this.lean), low = this.low, j = this.j, L3 = (n, x, y, z) => j[n].set(x, y, z);
     let nx = 0.16 - 0.34 * back + 0.24 * fwd + low * 0.1, ny = 1.1 - 0.12 * back - 0.06 * fwd - low * 0.2; const hx = -0.26 - 0.3 * back + 0.2 * fwd - low * 0.1, hy = 0.56 - 0.1 * back + 0.06 * fwd - low * 0.13;
     const reach = Math.hypot(0.42 - nx, 0.7 - ny); if (reach > 0.5) { nx += (0.42 - nx) * (1 - 0.5 / reach); ny += (0.7 - ny) * (1 - 0.5 / reach); }
-    const l = Math.hypot(nx - hx, ny - hy), px = nx - (nx - hx) / l * 0.62, py = ny - (ny - hy) / l * 0.62;
-    L3('neck', nx, ny, 0); L3('hip', px, py, 0); L3('head', nx + 0.13 - 0.04 * back, ny + 0.2, 0); for (const [s, k] of [['L', -1], ['R', 1]]) { L3('s' + s, nx, ny - 0.03, k * 0.2); L3('p' + s, px, py, k * 0.1); L3('h' + s, 0.42, 0.72, k * 0.34); L3('f' + s, -0.04, -0.24, k * 0.22); bend(j['s' + s], j['h' + s], 0.3, 0.29, _x.set(-0.25, 0.35, k * 1.1), j['e' + s]); bend(j['p' + s], j['f' + s], 0.44, 0.45, _x.set(1, 0.1, k * 0.35), j['k' + s]); }
-    for (const n of JOINTS) j[n].applyMatrix4(this.M); this.front.set(1, 0, 0).transformDirection(this.M); this.b = b; this.spin0 = (this.spin0 ?? 0) - b.wheels[0].spin * dt; this.spin1 = (this.spin1 ?? 0) - b.wheels[1].spin * dt;
+    let l = Math.hypot(nx - hx, ny - hy), px = nx - (nx - hx) / l * 0.62, py = ny - (ny - hy) / l * 0.62, headX = 0.13 - 0.04 * back, headY = 0.2;
+    // A trick pulls everything from the riding pose towards its own.
+    const P = b.trick >= 0 ? POSES[b.trick] : null, round = P?.whip ? smoothstep(b.ext, 0, 1) : 0, e = !P ? 0 : P.whip ? Math.min(1, Math.sin(b.ext * Math.PI) * 1.7) : smoothstep(b.ext, 0, 1), wave = Math.sin(shared.uTime.value * 7) * 0.035 * e, to = (v, t) => (t === undefined ? v : lerp(v, t, e));
+    if (P) { nx = to(nx, P.neck[0]); ny = to(ny, P.neck[1]); px = to(px, P.hip[0]); py = to(py, P.hip[1] + wave * 0.4); l = Math.hypot(nx - px, ny - py); px = nx - (nx - px) / l * 0.62; py = ny - (ny - py) / l * 0.62; if (P.head) { headX = to(headX, P.head[0]); headY = to(headY, P.head[1]); } }
+    const side = to(0, P?.side), bodyX = to(1, P?.body?.[0]), bodyY = to(0, P?.body?.[1]), legX = to(1, P?.legs?.[0]), legY = to(0, P?.legs?.[1]);
+    L3('neck', nx, ny, side * 0.5); L3('hip', px, py, side); L3('head', nx + headX, ny + headY, side * 0.4);
+    for (const [s, k] of [['L', -1], ['R', 1]]) {
+      const H = P?.hands, F = P && (P['foot' + s] ?? P.feet), K = P?.knee; L3('s' + s, nx, ny - 0.03, k * 0.2 + side * 0.5); L3('p' + s, px, py, k * 0.1 + side);
+      L3('h' + s, to(0.42, H?.[0]), to(0.72, H && H[1] + wave * k), k * to(0.34, H?.[2])); L3('f' + s, to(-0.04, F?.[0]), to(-0.24, F && F[1] + wave * (k + 2)), F && F.length > 3 ? lerp(k * 0.22, F[2], e) : k * to(0.22, F?.[2]));
+      bend(j['s' + s], j['h' + s], 0.3, 0.29, _x.set(-0.25, 0.35, k * 1.1), j['e' + s]); bend(j['p' + s], j['f' + s], 0.44, 0.45, _x.set(to(1, K?.[0]), to(0.1, K?.[1]), k * to(0.35, K?.[2])), j['k' + s]);
+    }
+    this.B.copy(this.M); if (round) this.B.multiply(_M.makeTranslation(0.42, 0, 0)).multiply(_M.makeRotationY(round * TAU)).multiply(_M.makeTranslation(-0.42, 0, 0));
+    this.look.set(1, 0, 0).transformDirection(this.M); this.legs.set(legX, legY, 0).normalize().transformDirection(this.M);
+    for (const n of JOINTS) j[n].applyMatrix4(this.M); this.front.set(bodyX, bodyY, 0).normalize().transformDirection(this.M); this.b = b; this.spin0 = (this.spin0 ?? 0) - b.wheels[0].spin * dt; this.spin1 = (this.spin1 ?? 0) - b.wheels[1].spin * dt;
   }
   // Lets go: rider and bike fly on separately.
   fall(b, push = 1) {
@@ -358,15 +379,15 @@ class Rider {
       for (const k of JOINTS) { const p = this.j[k], o = this.o[k], r = k === 'head' ? 0.18 : 0.08, y = groundAt(p.x, p.z) + r; if (p.y < y) { const vy = p.y - o.y; p.y = y; o.y = y + vy * 0.25; o.x += (p.x - o.x) * 0.16; o.z += (p.z - o.z) * 0.16; } }
       const b = this.loose; b.vy -= G_ * h; b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h; b.a += b.w * h; b.yaw += b.wy * h; const y = groundAt(b.x, b.z) + 0.34 + 0.22 * Math.abs(Math.sin(b.a)); if (b.y < y) { b.y = y; if (b.vy < -3) thrown(b.x, y - 0.3, b.z, 8, 4, b.vx * 0.3); b.vy = Math.abs(b.vy) * 0.34; b.vx *= 0.88; b.vz *= 0.8; b.w = b.w * 0.8 - b.vx * 0.03; b.wy *= 0.8; }
     }
-    const b = this.loose; this.M.compose(_v.set(b.x, b.y, b.z), _q.setFromEuler(_e.set(b.yaw * 0.6, b.yaw, b.a, 'YXZ')), _s.set(1, 1, 1)); _e.order = 'XYZ'; this.front.subVectors(this.j.kL, this.j.pL).add(_a.subVectors(this.j.kR, this.j.pR)).normalize();
+    const b = this.loose; this.M.compose(_v.set(b.x, b.y, b.z), _q.setFromEuler(_e.set(b.yaw * 0.6, b.yaw, b.a, 'YXZ')), _s.set(1, 1, 1)); _e.order = 'XYZ'; this.front.subVectors(this.j.kL, this.j.pL).add(_a.subVectors(this.j.kR, this.j.pR)).normalize(); this.look.copy(this.front); this.legs.copy(this.front); this.B.copy(this.M);
   }
   draw() {
     const j = this.j, c = this.color;
-    for (const [name, a, b, len] of LIMBS) { const A = j[a], B = j[b]; _y.subVectors(A, B); const d = _y.length() || 1; _y.divideScalar(d); _x.copy(this.front).addScaledVector(_y, -this.front.dot(_y)); if (_x.lengthSq() < 1e-4) _x.set(0, 1, 0); _x.normalize(); _z.crossVectors(_x, _y); _M.makeBasis(_x, _y.multiplyScalar(d / len), _z).setPosition(A); live[name].put(_M, c); }
-    _y.subVectors(j.head, j.neck).normalize().lerp(_out.set(0, 1, 0), this.doll ? 0 : 0.35).normalize(); _x.copy(this.front).lerp(_out.set(1, -0.05, 0), this.doll ? 0 : 0.35); _x.addScaledVector(_y, -_x.dot(_y)).normalize(); _z.crossVectors(_x, _y); _M.makeBasis(_x, _y, _z).setPosition(j.head); live.head.put(_M, c);
-    live.body.put(this.M, c); const w = this.b?.wheels ?? [{ c: 0.1 }, { c: 0.1 }], vec = (x, y) => _v.set(x, y, 0), span = (name, ax, ay, bx, by, len) => { _y.set(ax - bx, ay - by, 0); const d = _y.length(); _y.divideScalar(d); _x.set(_y.y, -_y.x, 0); _M.makeBasis(_x, _y.multiplyScalar(d / len), _z.set(0, 0, 1)).setPosition(vec(ax, ay)).premultiply(this.M); live[name].put(_M, c); };
+    for (const [name, a, b, len] of LIMBS) { const A = j[a], B = j[b]; _y.subVectors(A, B); const d = _y.length() || 1; _y.divideScalar(d); const front = name === 'thigh' || name === 'shin' ? this.legs : this.front; _x.copy(front).addScaledVector(_y, -front.dot(_y)); if (_x.lengthSq() < 1e-4) _x.set(0, 1, 0); _x.normalize(); _z.crossVectors(_x, _y); _M.makeBasis(_x, _y.multiplyScalar(d / len), _z).setPosition(A); live[name].put(_M, c); }
+    _y.subVectors(j.head, j.neck).normalize().lerp(_out.set(0, 1, 0), this.doll ? 0 : 0.35).normalize(); _x.copy(this.look).lerp(_out.set(1, -0.05, 0), this.doll ? 0 : 0.35); _x.addScaledVector(_y, -_x.dot(_y)).normalize(); _z.crossVectors(_x, _y); _M.makeBasis(_x, _y, _z).setPosition(j.head); live.head.put(_M, c);
+    live.body.put(this.B, c); const w = this.b?.wheels ?? [{ c: 0.1 }, { c: 0.1 }], vec = (x, y) => _v.set(x, y, 0), span = (name, ax, ay, bx, by, len) => { _y.set(ax - bx, ay - by, 0); const d = _y.length(); _y.divideScalar(d); _x.set(_y.y, -_y.x, 0); _M.makeBasis(_x, _y.multiplyScalar(d / len), _z.set(0, 0, 1)).setPosition(vec(ax, ay)).premultiply(this.B); live[name].put(_M, c); };
     const y0 = DROP + w[0].c, y1 = DROP + w[1].c; span('fork', 0.46, 0.5, AXLE[1], y1, 0.94); span('arm', -0.04, -0.2, AXLE[0], y0, 0.7);
-    for (const [x, y, s] of [[AXLE[0], y0, this.spin0], [AXLE[1], y1, this.spin1]]) { _M.makeRotationZ((s ?? 0) % TAU).setPosition(x, y, 0).premultiply(this.M); live.wheel.put(_M, c); }
+    for (const [x, y, s] of [[AXLE[0], y0, this.spin0], [AXLE[1], y1, this.spin1]]) { _M.makeRotationZ((s ?? 0) % TAU).setPosition(x, y, 0).premultiply(this.B); live.wheel.put(_M, c); }
   }
 }
 
@@ -388,7 +409,7 @@ function drawSound(dt) {
 // --- a race -------------------------------------------------------------------------------------
 const NAMES = ['RED', 'CYAN', 'PINK'], GRID = [[5, -2.1, 0.8], [2.6, -3.9, 0.87], [8, -3.9, 0.94]];
 let S = null, me = null, rider = null, rivals = [], banner = 0, told = {}, overAt = 0, slow = 1, slowTo = 1, pick_ = clamp(saved.get('track', 0), 0, TRACKS.length), fxWait = 0, fade = 0;
-let bests = saved.get('bests', {});
+let bests = saved.get('bests', {}), styles = saved.get('styles', {});   // per track: best time (or distance), and most style
 const SURPRISE = () => ({ name: 'SURPRISE ME', land: Object.keys(LANDS)[Math.floor(random() * 6)], seed: Math.floor(random() * 1e6), gates: 0, mix: 'ttddbbccrwhs33oug', hard: 0.15, when: random() < 0.5 ? 0 : 1 });
 const medal = (s, t) => (!s.gates || !t ? 0 : t <= s.gold ? 3 : t <= s.gold * 1.08 ? 2 : 1);
 const MEDALS = ['', 'BRONZE', 'SILVER', 'GOLD'], clock = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
@@ -422,7 +443,7 @@ function dots() { $('dots').innerHTML = [...TRACKS, null].map((t, i) => `<i data
 function choose(step, quiet = false) {
   const n = TRACKS.length + 1; pick_ = (pick_ + step + n) % n; saved.set('track', pick_); wear(TRACKS[pick_] ?? SURPRISE()); begin(); fade = 1;
   const id = TRACKS[pick_] ? spec.name : 'SURPRISE', t = bests[id] ?? null, m = medal(spec, t); best = t; BEST_IS = spec.gates ? 'lower' : 'higher'; $('best').textContent = best === null ? '—' : formatScore(best);
-  $('trackname').textContent = TRACKS[pick_] ? spec.name : 'SURPRISE ME'; $('trackinfo').textContent = TRACKS[pick_] ? `${LANDNAMES[LK]} · ${['easy', 'easy', 'fair', 'hard', 'very hard'][Math.min(4, Math.floor(spec.hard * 5.5))]} · gold ${clock(spec.gold)}${t ? ` · your best ${clock(t)}` : ''}` : `A new track every ride. How far can you get?${t ? ` · your best ${formatScore(t)}` : ''}`;
+  $('trackname').textContent = TRACKS[pick_] ? spec.name : 'SURPRISE ME'; $('trackinfo').textContent = TRACKS[pick_] ? `${LANDNAMES[LK]} · ${['easy', 'easy', 'fair', 'hard', 'very hard'][Math.min(4, Math.floor(spec.hard * 5.5))]} · gold ${clock(spec.gold)}${t ? ` · your best ${clock(t)}` : ''}${styles[id] ? ` · style ${styles[id].toLocaleString()}` : ''}` : `A new track every ride. How far can you get?${t ? ` · your best ${formatScore(t)}` : ''}${styles[id] ? ` · style ${styles[id].toLocaleString()}` : ''}`;
   $('trackmedal').textContent = m ? '● ' + MEDALS[m] : ''; $('trackmedal').dataset.m = m;
   [...$('dots').children].forEach((d, i) => { const s = TRACKS[i]; d.className = i === pick_ ? 'on' : ''; d.dataset.m = s ? medal(s, bests[s.name]) : 0; });
   if (!quiet) play('tick1');
@@ -437,28 +458,31 @@ function begin() {
   building = null;
   for (const n of [...chunks.keys()]) dropChunk(n);
   track = new Track(seeded(spec.seed), spec); track.grow(330); me = makeBike(0, track); rider = new Rider(hex(P.accent), 0); rider.sit(me, 1); slow = slowTo = 1;
-  rivals = GRID.map(([x, z, top], i) => ({ b: makeBike(x, track), rider: new Rider(TEAM[i], z), mind: { react: 0.08 + 0.04 * i, trick: 0.3, rnd: seeded(spec.seed + i) }, top, name: NAMES[i], ahead: true, down: 0 }));
-  S = { time: 0, fuel: 0, tank: 1, gate: 0, last: 0, down: 0, dry: 0, flips: 0, big: 0, passed: 0, crashes: 0, put: 0, wheelie: 0, place: 4, mind: { react: 0.06, trick: 0.55, rnd: seeded(5) }, quiet: 0 }; S.fuel = S.tank = allowance(track.gates[0] ?? { long: 470 }, 1) + 5;
+  rivals = GRID.map(([x, z, top], i) => ({ b: makeBike(x, track), rider: new Rider(TEAM[i], z), mind: { react: 0.08 + 0.04 * i, trick: 0.3, flair: 0.4, rnd: seeded(spec.seed + i) }, top, name: NAMES[i], ahead: true, down: 0 }));
+  S = { time: 0, fuel: 0, tank: 1, gate: 0, last: 0, down: 0, dry: 0, flips: 0, big: 0, tricks: 0, style: 0, best: 0, before: new Set(), jumps: 0, passed: 0, crashes: 0, put: 0, wheelie: 0, place: 4, mind: { react: 0.06, trick: 0.45, flair: 0.85, rnd: seeded(5) }, quiet: 0 }; S.fuel = S.tank = allowance(track.gates[0] ?? { long: 470 }, 1) + 5;
   banner = overAt = 0; told = {}; score = 0; eye.fresh = true; growWorld(0, true); $('banner')?.classList.remove('show');
 }
 // Seconds of fuel for a stretch: generous at first, tighter later.
 const allowance = (g, n) => g.long / (spec.pace ?? 18.5) * (spec.gates ? lerp(1.5, 1.28, (n - 1) / spec.gates) - spec.hard * 0.1 : Math.max(0.98, 1.5 - n * 0.055));
 
-function say(text, small = '', seconds = 1.5, minor = false) { $('banner').classList.toggle('minor', minor); $('banner').innerHTML = ''; const a = document.createElement('b'), b = document.createElement('span'); a.textContent = text; b.textContent = small; $('banner').append(a, b); $('banner').classList.add('show'); banner = seconds; }
+function say(text, small = '', seconds = 1.5, minor = false) { if (minor && banner > 0 && !$('banner').classList.contains('minor') && $('banner').firstChild?.textContent) return; $('banner').classList.toggle('minor', minor); $('banner').innerHTML = ''; const a = document.createElement('b'), b = document.createElement('span'); a.textContent = text; b.textContent = small; $('banner').append(a, b); $('banner').classList.add('show'); banner = seconds; }
 function hint(key, text, seconds = 3.2) { if (told[key]) return; told[key] = true; say('', buttonWords(text), seconds); }
 const side = x => clamp((x - me.x - 4) / 16, -1, 1);
 
+const TRICK_KEYS = ['trick0', 'trick1', 'trick2', 'trick3', 'trick4', 'trick5'], TRICK_PADS = ['A', 'B', 'X', 'Y', 'L1', 'R1'], LETTERS = 'ZXCVBN';
+const on = (key, button) => (pad.names ? pad.names[button] : key);       // the key or the button, whichever is being used
 // One step of everything that moves. auto: the robot rides (behind the title, and after the finish).
 function tick(dt, auto) {
   const b = me; growNeed(b.x);
   if (S.down > 0) { if ((S.down -= dt) <= 0) comeBack(); }
   else {
-    const dry = S.fuel <= 0 && !auto, inn = auto ? think(b, track, S.mind, dt) : { gas: !dry && (isHeld('action') || isHeld('up')) ? 1 : 0, brake: isHeld('brake') ? 1 : 0, lean: steering() };
-    S.gas = inn.gas; const o = ride(b, track, inn, dt);
-    if (o.jumped) { S.put = b.x; play('jump', b.speed); }
+    const dry = S.fuel <= 0 && !auto, inn = auto ? think(b, track, S.mind, dt) : { gas: dry ? 0 : Math.max(trigger(7), isHeld('action') || isHeld('up') ? 1 : 0), brake: Math.max(trigger(6), isHeld('brake') ? 1 : 0), lean: steering(), trick: TRICK_KEYS.findIndex(k => isHeld(k)) };
+    S.gas = inn.gas; const before = b.done.length, o = ride(b, track, inn, dt);
+    if (b.done.length > before && !auto) { say(TRICKS[b.done.at(-1).i].name, '', 0.9, true); play('pose', b.done.length); shared.uCheer.value = Math.max(shared.uCheer.value, 1.2); }
+    if (o.jumped) { S.jumps++; S.put = b.x; play('jump', b.speed); }
     if (o.landed && o.landed.air > 0.25 && !o.crashed) touchdown(o.landed, auto);
     if (b.wheelie > 0.9) S.wheelie = b.wheelie; else if (S.wheelie > 0.9 && b.ground) { if (!auto) { S.fuel += S.wheelie * 0.5; say('WHEELIE', `${S.wheelie.toFixed(1)} s · fuel +${(S.wheelie * 0.5).toFixed(1)}`, 1.2, true); } S.wheelie = 0; }
-    if (o.crashed || o.fell) { S.crashes++; S.down = auto ? 1.6 : 1.5; S.back = o.fell ? o.fell.b + 3 : 0; rider.sit(b, 0.001); rider.fall(b, o.fell ? 0.2 : 1); b.boost = 0; S.wheelie = 0; shake = auto ? 0 : 0.7; thrown(b.x, b.y - 0.6, 0, 26, 8, b.vx * 0.4); if (o.fell && L.lava) for (let i = 0; i < 40; i++) spark(2, b.x + fxr(-1, 1), LIQUID + 1, fxr(-1, 1), fxr(-5, 5), fxr(4, 15), fxr(-5, 5), of(L.liquid), fxr(0.7, 1.6), fxr(0.1, 0.4)); play('crash', !!o.fell); if (!auto) { slow = 0.28; say(o.fell ? (L.lava ? 'HOT!' : L.sea ? 'SPLASH!' : 'TOO SHORT') : pickWord(), '', 1.1); } }
+    if (o.crashed || o.fell) { S.crashes++; S.down = auto ? 1.6 : 1.5; S.back = o.fell ? o.fell.b + 3 : 0; rider.sit(b, 0.001); rider.fall(b, o.fell ? 0.2 : 1); b.boost = 0; S.wheelie = 0; shake = auto ? 0 : 0.7; thrown(b.x, b.y - 0.6, 0, 26, 8, b.vx * 0.4); if (o.fell && L.lava) for (let i = 0; i < 40; i++) spark(2, b.x + fxr(-1, 1), LIQUID + 1, fxr(-1, 1), fxr(-5, 5), fxr(4, 15), fxr(-5, 5), of(L.liquid), fxr(0.7, 1.6), fxr(0.1, 0.4)); play('crash', !!o.fell); if (!auto) { slow = 0.28; say(o.fell ? (L.lava ? 'HOT!' : L.sea ? 'SPLASH!' : 'TOO SHORT') : pickWord(), o.landed?.late ? 'Let go of the trick a little sooner' : '', o.landed?.late ? 1.5 : 1.1); } }
   }
   for (const r of rivals) {
     const q = r.b; if (q.x > b.x + 190) { q.vx *= 1 - dt; } if (q.x > track.x - 40) continue;
@@ -475,13 +499,20 @@ function safeSpot(x) { for (const g of track.gaps) if (x > g.a - 44 && x < g.b +
 function comeBack() { const x = safeSpot(S.back || Math.max(S.put, me.x - 14) + 2), nb = makeBike(x, track); nb.vx = 11; Object.assign(me, nb, { wheelie: 0 }); rider.sit(me, 1); S.back = 0; slowTo = slow = 1; S.safe = 1.2; }
 function touchdown(l, auto) {
   const n = Math.round(Math.abs(l.turned) / TAU), hard = clamp(l.hard / 14, 0.15, 1); thrown(me.x, me.y - 0.7, 0, 6 + hard * 22, 3 + hard * 5, me.vx * 0.45); play('land', hard); if (!auto) shake = Math.max(shake, hard * 0.28);
-  if (n) { S.flips += n; S.big = Math.max(S.big, n); me.boost = Math.min(3.5, me.boost + 0.7 + n * 0.7); if (auto) return; const extra = n * (n + 1); S.fuel += extra; say(`${['', '', 'DOUBLE ', 'TRIPLE ', 'QUADRUPLE '][Math.min(4, n)]}${l.turned > 0 ? 'BACKFLIP' : 'FRONTFLIP'}`, `fuel +${extra} · boost`, 1.5); play('trick', n); shared.uCheer.value = 1.6; }
+  const tricks = l.tricks ?? [], kinds = new Set(tricks.map(k => k.i));
+  if (n || tricks.length) {
+    // Worth more: holding on longer, several different tricks in one jump. Worth half: the same trick as on the last jump.
+    const many = Math.min(4, kinds.size + (n ? 1 : 0)), points = Math.round((n * n * 300 + tricks.reduce((sum, k) => sum + TRICKS[k.i].worth * (S.before.has(k.i) ? 0.5 : 1) + k.held * 160, 0)) * many / 10) * 10, extra = Math.min(12, points / 150);
+    S.flips += n; S.big = Math.max(S.big, n); S.tricks += tricks.length; S.before = kinds; me.boost = Math.min(3.5, me.boost + 0.5 + points / 700); if (auto) return; S.style += points; S.best = Math.max(S.best, points); S.fuel += extra;
+    const names = [...kinds].map(i => TRICKS[i].name); if (n) names.push(['', '', 'DOUBLE ', 'TRIPLE ', 'QUADRUPLE '][Math.min(4, n)] + (l.turned > 0 ? 'BACKFLIP' : 'FRONTFLIP'));
+    say(names.join(' + '), `${points.toLocaleString()} style${many > 1 ? ` (${many} in one jump)` : ''} · fuel +${extra.toFixed(1)} · boost`, 1.8); play('trick', many); shared.uCheer.value = 1.6;
+  }
   else if (!auto && l.air > 0.8 && Math.abs(l.tilt) < 0.1) { me.boost = Math.min(3, me.boost + 0.5); say('SMOOTH', 'boost', 0.8, true); play('smooth'); }
 }
 function update(step) {
   slow = damp(slow, slowTo, 1.6, step); const dt = step * slow; S.time += dt; score = spec.gates ? S.time : Math.max(0, Math.floor(me.x)); S.safe = Math.max(0, (S.safe ?? 0) - dt);
   tick(dt, false); const was = S.fuel; S.fuel = Math.max(0, Math.min(S.fuel, 60) - dt);
-  if (S.time > 0.6) hint('go', spec.land === 'moon' ? 'Low gravity! Hold SPACE for gas, and lean slowly' : 'Hold SPACE for gas · ← → lean the bike'); if (track.marks.some(m => m.type === 'table' && m.x > me.x && m.x < me.x + 50)) hint('flip', 'In the air: hold ← for a backflip', 3); if (track.gaps.some(g => g.a > me.x && g.a < me.x + 90)) hint('gap', 'Canyon ahead! Full gas!', 2.4);
+  if (S.time > 0.6) hint('go', `${spec.land === 'moon' ? 'Low gravity! ' : ''}Hold ${on('SPACE', 'R2')} for gas · ${on('← →', 'L2')} ${pad.names ? 'brakes · stick leans' : 'lean the bike'}`); if (track.marks.some(m => m.type === 'table' && m.x > me.x && m.x < me.x + 50)) hint('flip', 'In the air: hold ← for a backflip', 3); else if (told.flip && S.jumps > 2 && banner <= 0 && me.ground) { hint('trick', `In the air: hold ${on('X', 'B')} for a SUPERMAN, let go before you land`, 4); } else if (told.trick && S.jumps > 5 && banner <= 0 && me.ground) hint('more', `Six tricks: ${TRICK_PADS.map((k, i) => on(LETTERS[i], k)).join('  ')}`, 4); if (track.gaps.some(g => g.a > me.x && g.a < me.x + 90)) hint('gap', 'Canyon ahead! Full gas!', 2.4);
   if (was > 6 && S.fuel <= 6) play('low'); if (was > 0 && S.fuel <= 0) { say('OUT OF FUEL', 'Keep rolling! The gate still saves you', 3); play('dry'); }
   if (S.fuel <= 0) { S.dry = me.vx < 2.2 && S.down <= 0 ? S.dry + dt : 0; if (S.dry > 0.7) { stop(false); return; } }
   const g = track.gates.find(g => g.n === S.gate + 1);
@@ -493,10 +524,11 @@ function update(step) {
 }
 function stop(won) {
   const id = TRACKS[pick_] ? spec.name : 'SURPRISE', before = bests[id] ?? null, nth = ['', '1ST', '2ND', '3RD', '4TH'][S.place]; overAt = 0; slowTo = slow = 1;
-  const tricks = S.flips ? ` · ${S.flips} flip${S.flips > 1 ? 's' : ''}` : '', m = medal(spec, score);
+  const tricks = S.style ? ` · ${S.style.toLocaleString()} style${S.style > (styles[id] ?? 0) ? ' (new best)' : ''}` : '', m = medal(spec, score);
   if (won) { shared.uCheer.value = 2.4; endRound(true, { title: `${nth} PLACE`, detail: `${clock(S.time)} · ${MEDALS[m]}${m < 3 ? ` (${MEDALS[m + 1]} is ${clock(spec.gold * (m === 2 ? 1 : 1.08))})` : ''}${tricks}` }); for (let i = 0; i < 200; i++) spark(2, me.x + fxr(-2, 22), me.y + fxr(3, 9), fxr(-8, 4), fxr(-3, 12), fxr(-1, 8), fxr(-3, 3), SHIRTS[i % 8], fxr(1.2, 3), fxr(0.1, 0.24)); }
   else { endRound(false, { title: 'OUT OF FUEL', detail: `${(me.x / 1000).toFixed(2)} km · ${S.gate} gate${S.gate === 1 ? '' : 's'}${tricks}` }); }
   if (won || !spec.gates) if (before === null || (spec.gates ? score < before : score > before)) { bests[id] = score; saved.set('bests', bests); }
+  if (S.style > (styles[id] ?? 0)) { styles[id] = S.style; saved.set('styles', styles); }
   play(won ? 'win' : 'lose');
   $('over-next').innerHTML = won && TRACKS[pick_ + 1] ? `<span class="key">Space</span> for the next track · <span class="key">←</span> to ride this one again` : `<span class="key">Space</span> to ride again · <span class="key">←</span> <span class="key">→</span> for another track`;
   dots(); [...$('dots').children].forEach((d, i) => { const s = TRACKS[i]; d.className = i === pick_ ? 'on' : ''; d.dataset.m = s ? medal(s, bests[s.name]) : 0; });
@@ -516,7 +548,7 @@ function aimCamera(dt) {
   const run = b.x - eye.x; if (Math.abs(run) < 8) { eye.at.x += run; eye.to.x += run; } eye.x = b.x;
   for (const [axis, s] of [['x', 3.2], ['y', 5], ['z', 2.6]]) { eye.at[axis] = damp(eye.at[axis], _at[axis], s, dt); eye.to[axis] = damp(eye.to[axis], _to[axis], s * 1.2, dt); }
   camera.position.copy(eye.at); camera.lookAt(eye.to);
-  const want = (me.boost > 0 ? 46 : 40) + k * 3; fov = damp(fov, want, 3, dt); const f = clamp(2 * Math.atan(Math.tan(fov * Math.PI / 360) * Math.max(1, 1.5 / camera.aspect)) * 180 / Math.PI, 30, 88); if (Math.abs(camera.fov - f) > 0.02) { camera.fov = f; camera.updateProjectionMatrix(); sizes(); }
+  const want = (me.boost > 0 ? 46 : 40) + k * 3 - (me.trick >= 0 ? 4.5 * me.ext : 0); fov = damp(fov, want, 3, dt); const f = clamp(2 * Math.atan(Math.tan(fov * Math.PI / 360) * Math.max(1, 1.5 / camera.aspect)) * 180 / Math.PI, 30, 88); if (Math.abs(camera.fov - f) > 0.02) { camera.fov = f; camera.updateProjectionMatrix(); sizes(); }
 }
 let _demo = 0, _stick = 0;
 function draw(real) {
@@ -552,7 +584,7 @@ function marks(dt) {
 }
 function hud() {
   const g = track.gates.find(g => g.n === S.gate + 1), k = clamp(S.fuel / S.tank, 0, 1), low = S.fuel < 6; $('fuel').style.width = k * 100 + '%'; $('fuelbox').classList.toggle('low', low && S.fuel > 0 || S.fuel <= 0); $('fuelnum').textContent = S.fuel.toFixed(S.fuel < 10 ? 1 : 0);
-  $('wave').textContent = g ? `${g.last ? 'FINISH' : 'GATE ' + g.n}  ${Math.max(0, Math.round(g.x - me.x))} m` : ''; $('speed').textContent = Math.round(Math.max(0, me.speed) * 3.6); $('boost').style.opacity = me.boost > 0 ? 1 : 0; $('place').textContent = spec.gates ? ['', '1ST', '2ND', '3RD', '4TH'][S.place] : '';
+  $('wave').textContent = g ? `${g.last ? 'FINISH' : 'GATE ' + g.n}  ${Math.max(0, Math.round(g.x - me.x))} m` : ''; $('speed').textContent = Math.round(Math.max(0, me.speed) * 3.6); $('boost').style.opacity = me.boost > 0 ? 1 : 0; $('style').textContent = S.style ? S.style.toLocaleString() + ' style' : ''; $('place').textContent = spec.gates ? ['', '1ST', '2ND', '3RD', '4TH'][S.place] : '';
 }
 function sizes() { const s = innerHeight * Math.min(devicePixelRatio, 2) * quality / (2 * Math.tan(camera.fov * Math.PI / 360)); sparks.material.uniforms.uScale.value = motes.material.uniforms.uScale.value = s; }
 function resized() { const ratio = Math.min(devicePixelRatio, 2) * quality; renderer.setPixelRatio(ratio); composer?.setPixelRatio(ratio); composer?.setSize(innerWidth, innerHeight); sizes(); }

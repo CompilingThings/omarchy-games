@@ -13,8 +13,16 @@ Then open **Game Vibes** from the app launcher. `omarchy-games/install avalanche
 ![Braap](docs/braap.jpg)
 
 Dirt bikes on twelve tracks in six places, from the desert to the moon, plus **Surprise me**: a brand-new track every ride.
-Every gate fills your tank. Flips and passing the other riders give a little extra fuel, and flips give a boost.
-Hold the gas, lean in the air, and land on your wheels. Beat the gold time on every track.
+Every gate fills your tank. Tricks and flips give style points, fuel and a boost. Mix different ones in one jump for more.
+Hold a trick to stretch it out, and let go before you land. Beat the gold time on every track.
+
+| | Keyboard | Controller |
+|---|---|---|
+| Gas, brake | Space, ↓ | R2, L2 / RT, LT |
+| Backflip, frontflip | ← → in the air | Stick |
+| No-hander, Superman | Z, X | ✕, ◯ / A, B |
+| Nac-nac, Heel clicker | C, V | □, △ / X, Y |
+| Tailwhip, Cliffhanger | B, N | L1, R1 / LB, RB |
 
 ## Avalanche
 
@@ -34,8 +42,7 @@ Shoot the aliens, catch the wreckage and bolt it onto your ship. A mothership co
 | | Keyboard | Controller |
 |---|---|---|
 | Steer, lean | ← → or A D | Stick or D-pad |
-| Gas, hop, flip, shoot, start | Space | ✕ / A |
-| Brake (Braap) | ↓ | ◯ / B |
+| Hop, flip, shoot, start | Space | ✕ / A |
 | Pause | Esc | Options / Menu |
 | Sound on or off | M | Share / View |
 | All controls | ? | △ / Y |

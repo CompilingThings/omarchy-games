@@ -109,6 +109,7 @@ function makeSound(A) {
     tick1() { const t = now(); bell(t, this.note(5), 0.1, { d: 0.2 }); air(t, { d: 0.05, v: 0.1, from: 2600 }); },
     jump(v) { const t = now(); air(t, { a: 0.08, d: 0.45, v: 0.12 + v * 0.004, from: 380, to: 2400, q: 1 }); thump(t, 0.2, 120, 60, 0.14); },
     land(k) { const t = now(); thump(t, 0.35 + 0.45 * k, 120, 40, 0.2 + 0.12 * k); air(t, { d: 0.1 + 0.16 * k, v: 0.12 + 0.22 * k, type: 'lowpass', from: 2600, to: 300 }); air(t + 0.02, { d: 0.05, v: 0.07 * k, from: 3600, q: 3 }); },
+    pose(n) { const t = now(); air(t, { a: 0.05, d: 0.25, v: 0.13, from: 700, to: 2600, q: 1.1 }); bell(t + 0.04, this.note(4 + 2 * n), 0.12, { d: 0.5 }); },
     smooth() { const t = now(); [3, 5].forEach((k, i) => bell(t + i * 0.06, this.note(k), 0.11, { d: 0.5 })); },
     trick(n) { const t = now(); [0, 2, 3, 5, 7, 8].slice(0, 3 + n).forEach((k, i) => bell(t + i * STEP * 0.5, this.note(k), 0.16, { d: 1, pan: (i % 2 - 0.5) * 0.5 })); air(t, { a: 0.1, d: 0.5, v: 0.2, from: 500, to: 4200, q: 1.2 }); },
     pass() { const t = now(); air(t, { a: 0.06, d: 0.22, v: 0.22, from: 2400, to: 700, q: 1.2, pan: -0.5 }); bell(t + 0.04, this.note(5), 0.12, { d: 0.4 }); bell(t + 0.12, this.note(7), 0.12, { d: 0.6 }); },

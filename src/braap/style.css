@@ -45,6 +45,8 @@
   #dash { position: fixed; left: 26px; bottom: 18px; font-size: 15px; letter-spacing: 1px; pointer-events: none; text-shadow: 0 0 12px var(--background); }
   #speed { font-size: 36px; margin-right: 8px; font-variant-numeric: tabular-nums; color: var(--foreground); }
   #boost { margin-left: 14px; font-size: 22px; font-weight: 800; font-style: italic; color: var(--orange); opacity: 0; transition: opacity .15s; }
+  #style { font-size: 19px; font-weight: 800; color: var(--yellow); }
+  #tricks { margin: 14px auto 0; display: grid; grid-template-columns: repeat(3, auto); gap: 6px 26px; justify-content: center; font-size: 17px; } #tricks span { text-align: left; } #tricks b { display: inline-block; min-width: 2em; color: var(--accent); }
   #fade { position: fixed; inset: 0; background: var(--background); opacity: 0; pointer-events: none; }
   #title h1, #over h1, #banner b { font-style: italic; font-weight: 900; }
   #pick { margin-bottom: 16px; padding: 12px 34px 14px; border-radius: 16px; background: color-mix(in srgb, var(--background) 72%, transparent); }

@@ -84,11 +84,25 @@ class Track {
 }
 
 // --- the bike -----------------------------------------------------------------------
-const makeBike = (x, track) => ({ x, y: track.h(x) + WHEEL + 0.42, vx: 0, vy: 0, a: 0, w: 0, lean: 0, gas: 0, wheels: [0, 1].map(() => ({ c: 0, on: false, spin: 0, nx: 0, ny: 1, push: 0, x, y: 0 })), air: 0, turned: 0, ground: true, boost: 0, wheelie: 0, down: false, top: 1, speed: 0, safe: 0 });
+// Tricks in the air, in the order of the buttons. reach: seconds to stretch all the way out. spin: a trick that must go all the way round.
+const TRICKS = [{ name: 'NO-HANDER', worth: 100, reach: 0.24 }, { name: 'SUPERMAN', worth: 200, reach: 0.34 }, { name: 'NAC-NAC', worth: 130, reach: 0.26 }, { name: 'HEEL CLICKER', worth: 160, reach: 0.28 }, { name: 'TAILWHIP', worth: 260, spin: 0.9 }, { name: 'CLIFFHANGER', worth: 240, reach: 0.4 }];
+const BACK_ON = 0.22;                                                // seconds to get back on the bike after letting go
+// want: the trick whose button is held, or -1. b.ext: how far out the rider is, 0..1 (for a spin: how far round).
+function stunt(b, want, dt) {
+  if (b.ground) { b.ext = b.trick >= 0 && !TRICKS[b.trick].spin ? Math.max(0, b.ext - dt / BACK_ON) : 0; if (!b.ext) b.trick = -1; return; }
+  if (b.trick < 0) { if (want < 0 || b.air < 0.06) return; b.trick = want; b.ext = 0; b.counted = false; }
+  const T = TRICKS[b.trick];
+  if (T.spin) { b.ext += dt / T.spin; if (b.ext >= 1) { b.done.push({ i: b.trick, held: 0 }); b.trick = -1; b.ext = 0; } return; }
+  b.ext = lim(b.ext + (want === b.trick ? dt / T.reach : -dt / BACK_ON), 0, 1);
+  if (b.ext > 0.9) { if (!b.counted) { b.counted = true; b.done.push({ i: b.trick, held: 0 }); } b.done[b.done.length - 1].held += dt; }
+  if (!b.ext) b.trick = -1;
+}
+const offBike = b => b.trick >= 0 && (TRICKS[b.trick].spin ? b.ext > 0.1 && b.ext < 0.93 : b.ext > 0.55);
+const makeBike = (x, track) => ({ trick: -1, ext: 0, counted: false, done: [], x, y: track.h(x) + WHEEL + 0.42, vx: 0, vy: 0, a: 0, w: 0, lean: 0, gas: 0, wheels: [0, 1].map(() => ({ c: 0, on: false, spin: 0, nx: 0, ny: 1, push: 0, x, y: 0 })), air: 0, turned: 0, ground: true, boost: 0, wheelie: 0, down: false, top: 1, speed: 0, safe: 0 });
 const TOUCH = [-0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3].map(d => [d, Math.sqrt(WHEEL * WHEEL - d * d)]);
 // One step. inn: gas 0..1, brake 0..1, lean -1 (back) .. 1 (forward). Returns what happened: landed, jumped, crashed, fell.
 function ride(b, track, inn, dt) {
-  const out = {}, c = Math.cos(b.a), s = Math.sin(b.a); let fx = 0, fy = -G_, spin = 0, touching = 0, steepest = 0;
+  stunt(b, inn.trick ?? -1, dt); const out = {}, c = Math.cos(b.a), s = Math.sin(b.a); let fx = 0, fy = -G_, spin = 0, touching = 0, steepest = 0;
   b.gas += (inn.gas - b.gas) * Math.min(1, dt * 14); b.lean += (inn.lean - b.lean) * Math.min(1, dt * 11);
   const fast = b.boost > 0, top = (fast ? BOOST_TOP : TOP) * b.top; if (fast) b.boost -= dt;
   for (let i = 0; i < 2; i++) {
@@ -123,7 +137,7 @@ function ride(b, track, inn, dt) {
   }
   b.vx += fx * dt; b.vy += fy * dt; b.w = lim(b.w + spin / I * dt * (touching ? 1 : 0), -11, 11); b.x += b.vx * dt; b.y += b.vy * dt; b.a += b.w * dt;
 
-  const was = b.ground; if (touching) { if (!was) { out.landed = { air: b.air, turned: b.turned, tilt: wrap(b.a - Math.atan(track.slope(b.x))), hard: Math.max(0, -(b.vx * b.wheels[0].nx + b.vy * b.wheels[0].ny)) }; b.ground = true; } b.air = 0; b.turned = 0; }
+  const was = b.ground; if (touching) { if (!was) { out.landed = { air: b.air, turned: b.turned, tilt: wrap(b.a - Math.atan(track.slope(b.x))), hard: Math.max(0, -(b.vx * b.wheels[0].nx + b.vy * b.wheels[0].ny)), tricks: b.done, late: offBike(b) }; b.done = []; b.ground = true; if (out.landed.late) out.crashed = true; } b.air = 0; b.turned = 0; }
   else { b.air += dt; if (was && b.air > 0.1) { b.ground = false; out.jumped = true; } }
   b.wheelie = b.wheels[0].on && !b.wheels[1].on && tilt > 0.2 ? b.wheelie + dt : b.wheels[1].on ? 0 : b.wheelie;
 
@@ -140,10 +154,13 @@ function ride(b, track, inn, dt) {
 function think(b, track, mind, dt) {
   const inn = mind.inn ??= { gas: 1, brake: 0, lean: 0 };
   if ((mind.wait = (mind.wait ?? 0) - dt) > 0) return inn; mind.wait = mind.react ?? 0.05;
-  inn.gas = 1; inn.brake = 0; inn.lean = 0;
-  if (b.ground) { mind.flip = undefined; const tilt = wrap(b.a - Math.atan(track.slope(b.x))); if (tilt > 0.3) { inn.gas = 0.3; inn.lean = 0.6; } return inn; }
+  inn.gas = 1; inn.brake = 0; inn.lean = 0; inn.trick = -1;
+  if (b.ground) { mind.flip = mind.show = undefined; const tilt = wrap(b.a - Math.atan(track.slope(b.x))); if (tilt > 0.3) { inn.gas = 0.3; inn.lean = 0.6; } return inn; }
   let t = 0; const top = () => b.y + b.vy * t - G_ / 2 * t * t; while (t < 4 && top() > track.h(b.x + b.vx * t) + 0.75) t += 0.05;
   const off = wrap(b.a - Math.atan(lim(track.slope(b.x + b.vx * t), -0.8, 0.8)));
+  // A show-off picks a trick on most big jumps, and is back on the bike in time.
+  if (mind.flair && mind.show === undefined && b.air > 0.1) { const k = Math.floor(mind.rnd() * 6); mind.show = mind.rnd() < mind.flair && t > (TRICKS[k].spin ? 1.35 : 1) ? k : -1; }
+  if (mind.show >= 0) { if (TRICKS[mind.show].spin ? b.trick !== mind.show && !b.done.length && t > 1.25 : t > 0.5) inn.trick = mind.show; else if (TRICKS[mind.show].spin && b.done.length) mind.show = -1; }
   if (mind.flip === undefined && b.air > 0.1) mind.flip = t > 1.25 && mind.rnd() < mind.trick ? (mind.rnd() < 0.8 ? 1 : -1) * (t > 2.35 ? 2 : 1) : 0;
   if (mind.flip) { const left = Math.abs(mind.flip) * PI2 - b.turned * Math.sign(mind.flip); if (left > 0.75) { inn.lean = -Math.sign(mind.flip); return inn; } mind.flip = 0; }
   if (Math.abs(off) > 0.12) inn.lean = lim(off * 1.6 + b.w * 0.25, -1, 1);
